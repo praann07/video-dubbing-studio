@@ -5,9 +5,9 @@ import argparse
 import asyncio
 
 from youtube_auto_dub import __version__
-from youtube_auto_dub.core import run
-from youtube_auto_dub.models import DEFAULT_GENDER, DEFAULT_TTS_ENGINE, TEMP_DIR
-from youtube_auto_dub.ui import console
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.pipeline import run
+from youtube_auto_dub.settings import DEFAULT_GENDER, DEFAULT_TTS_ENGINE, TEMP_DIR
 
 
 def _parser() -> argparse.ArgumentParser:

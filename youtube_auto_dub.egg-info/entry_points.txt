@@ -1,2 +1,2 @@
 [console_scripts]
-youtube-auto-dub = youtube_auto_dub.cli:main
+youtube-auto-dub = youtube_auto_dub.command_line:main

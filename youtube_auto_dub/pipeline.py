@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 from rich.table import Table
 
-from youtube_auto_dub.audio import (
+from youtube_auto_dub.audio_processing import (
     align_segments,
     build_align_info,
     finalize_audio,
@@ -19,8 +19,9 @@ from youtube_auto_dub.audio import (
     render_video,
     write_srt,
 )
-from youtube_auto_dub.googlev4 import GoogleTranslator
-from youtube_auto_dub.models import (
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.downloader import download_project
+from youtube_auto_dub.settings import (
     AUDIO_DEFAULT_AMBIENT_GAIN,
     DEFAULT_TTS_ENGINE,
     TEMP_DIR,
@@ -29,10 +30,7 @@ from youtube_auto_dub.models import (
     WHISPER_DEFAULT_MODEL,
     SubtitleSegment,
 )
-from youtube_auto_dub.speech import build_hint, transcribe
-from youtube_auto_dub.subs import read_srt
-from youtube_auto_dub.ui import console
-from youtube_auto_dub.voice import (
+from youtube_auto_dub.speech_synthesis import (
     auto_clone_voice,
     pick_voice,
     resolve_persona,
@@ -40,7 +38,9 @@ from youtube_auto_dub.voice import (
     speak_qwen,
     tts_cache_key,
 )
-from youtube_auto_dub.youtube import download_project
+from youtube_auto_dub.subtitles import read_srt
+from youtube_auto_dub.transcription import build_hint, transcribe
+from youtube_auto_dub.translator import GoogleTranslator
 
 log = logging.getLogger(__name__)
 

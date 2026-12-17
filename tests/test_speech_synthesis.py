@@ -2,7 +2,7 @@
 
 import pytest
 
-from youtube_auto_dub.voice import pick_voice, tts_cache_key
+from youtube_auto_dub.speech_synthesis import pick_voice, tts_cache_key
 
 
 class TestPickVoice:

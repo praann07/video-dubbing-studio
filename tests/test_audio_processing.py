@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from youtube_auto_dub.audio import build_align_info, group_segments
-from youtube_auto_dub.models import SUBTITLE_MAX_CHARS, SubtitleSegment
+from youtube_auto_dub.audio_processing import build_align_info, group_segments
+from youtube_auto_dub.settings import SUBTITLE_MAX_CHARS, SubtitleSegment
 
 
 class TestGroupSegments:
@@ -39,7 +39,7 @@ class TestAlignBudget:
         assert info[0]["target_dur"] == seg.duration == 2.0
 
     def test_overlong_clip_gets_sped_up(self, monkeypatch, tmp_path):
-        import youtube_auto_dub.audio as audio
+        import youtube_auto_dub.audio_processing as audio
 
         stretched = []
 

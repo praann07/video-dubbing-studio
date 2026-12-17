@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from youtube_auto_dub.models import (
+from youtube_auto_dub.settings import (
     CACHE_DIR,
     LANG_MAP_PATH,
     OUTPUT_DIR,

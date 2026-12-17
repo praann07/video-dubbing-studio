@@ -3,7 +3,7 @@
 import re
 from typing import List
 
-from youtube_auto_dub.models import SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR
+from youtube_auto_dub.settings import SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR
 
 
 def _ts_to_sec(ts: str) -> float:

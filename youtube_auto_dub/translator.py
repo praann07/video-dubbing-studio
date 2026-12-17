@@ -8,7 +8,8 @@ from typing import List
 import httpx
 from bs4 import BeautifulSoup
 
-from youtube_auto_dub.models import (
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.settings import (
     TRANSLATE_API_URL,
     TRANSLATE_RETRIES,
     TRANSLATE_RETRY_DELAY,
@@ -17,9 +18,8 @@ from youtube_auto_dub.models import (
     TRANSLATE_TOKEN_URL,
     TRANSLATE_USER_AGENT,
 )
-from youtube_auto_dub.models import TRANSLATE_BATCH_CHUNK as BATCH_CHUNK
-from youtube_auto_dub.models import TRANSLATE_BATCH_CONCURRENCY as BATCH_CONCURRENCY
-from youtube_auto_dub.ui import console
+from youtube_auto_dub.settings import TRANSLATE_BATCH_CHUNK as BATCH_CHUNK
+from youtube_auto_dub.settings import TRANSLATE_BATCH_CONCURRENCY as BATCH_CONCURRENCY
 
 _FALLBACK_BL = "boq_translate-webserver_20251215.06_p0"
 

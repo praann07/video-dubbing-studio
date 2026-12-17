@@ -8,6 +8,9 @@ beautifulsoup4>=4.12
 numpy>=1.26
 rich>=13.0
 
+[ambient]
+librosa>=0.10
+
 [dev]
 pytest>=7.0
 pytest-asyncio>=0.24

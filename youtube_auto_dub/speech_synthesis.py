@@ -13,7 +13,8 @@ from typing import Optional
 import edge_tts
 import soundfile as sf
 
-from youtube_auto_dub.models import (
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.settings import (
     EDGE_TTS_RETRIES,
     EDGE_TTS_RETRY_DELAY,
     EDGE_TTS_TIMEOUT,
@@ -31,7 +32,6 @@ from youtube_auto_dub.models import (
     VOICE_MIN_FILE_SIZE,
     VOICE_PERSONAS,
 )
-from youtube_auto_dub.ui import console
 
 log = logging.getLogger(__name__)
 

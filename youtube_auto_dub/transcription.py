@@ -6,7 +6,7 @@ from typing import Optional
 
 import torch
 
-from youtube_auto_dub.models import (
+from youtube_auto_dub.settings import (
     SR_WHISPER,
     VAD_GUARD_SECONDS,
     VAD_MIN_SILENCE_MS,
@@ -22,7 +22,7 @@ from youtube_auto_dub.models import (
     VideoMetadata,
     pick_whisper_compute_type,
 )
-from youtube_auto_dub.subs import refine_segments
+from youtube_auto_dub.subtitles import refine_segments
 
 
 def build_hint(meta: Optional[VideoMetadata]) -> Optional[str]:

@@ -5,8 +5,8 @@ from typing import Optional
 
 import yt_dlp
 
-from youtube_auto_dub.models import CACHE_DIR, YT_AUDIO_EXPORT_SR, YT_FORMAT, YT_MIN_FILE_SIZE, ProjectContext, VideoMetadata
-from youtube_auto_dub.ui import console
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.settings import CACHE_DIR, YT_AUDIO_EXPORT_SR, YT_FORMAT, YT_MIN_FILE_SIZE, ProjectContext, VideoMetadata
 
 
 def _extract_metadata(info: dict) -> VideoMetadata:

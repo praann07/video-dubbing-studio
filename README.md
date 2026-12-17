@@ -104,7 +104,7 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
 
 ## Configuration
 
-All defaults are centralized in `youtube_auto_dub/models.py` and can be overridden via environment variables:
+All defaults are centralized in `youtube_auto_dub/settings.py` and can be overridden via environment variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -163,24 +163,24 @@ Final videos land in `output/Output_<mode>_<langs>_<video_id>.mp4`.
 
 ```
 youtube_auto_dub/
-├── __init__.py       # Package version
-├── __main__.py       # python -m support
-├── cli.py            # argparse with global-standard flags
-├── core.py           # Pipeline orchestrator (7-step run)
-├── models.py         # Dataclasses + all centralized constants
-├── audio.py          # Chunking, mixing, tempo align, loudness, render
-├── speech.py         # Whisper ASR with VAD & metadata prompt
-├── subs.py           # SRT parsing, resplit, refinement
-├── voice.py          # Edge TTS + Qwen3-TTS synthesis
-├── googlev4.py       # Google Translate (RPC + scrape)
-├── youtube.py        # yt-dlp wrapper with metadata
-├── ui.py             # Rich console helpers
-└── language_map.json # Language → voice mappings
+├── __init__.py            # Package version
+├── __main__.py            # python -m support
+├── command_line.py        # argparse with global-standard flags
+├── pipeline.py            # Pipeline orchestrator (7-step run)
+├── settings.py            # Dataclasses + all centralized constants
+├── audio_processing.py    # Chunking, mixing, tempo align, loudness, render
+├── transcription.py       # Whisper ASR with VAD & metadata prompt
+├── subtitles.py           # SRT parsing, resplit, refinement
+├── speech_synthesis.py    # Edge TTS + Qwen3-TTS synthesis
+├── translator.py          # Google Translate (RPC + scrape)
+├── downloader.py          # yt-dlp wrapper with metadata
+├── console_ui.py          # Rich console helpers
+└── language_map.json      # Language → voice mappings
 tests/
-├── test_models.py    # Dataclass tests
-├── test_googlev4.py  # Translation logic tests (no network)
-├── test_audio.py     # Grouping + tempo budget tests
-└── test_voice.py     # Voice lookup tests
+├── test_settings.py       # Dataclass tests
+├── test_translator.py     # Translation logic tests (no network)
+├── test_audio_processing.py  # Grouping, loudnorm, tempo budget tests
+└── test_speech_synthesis.py  # Voice lookup + cache key tests
 .github/workflows/
 └── ci.yml            # Ruff lint + pytest
 scripts/

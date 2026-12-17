@@ -19,6 +19,8 @@ Provides-Extra: dev
 Requires-Dist: pytest>=7.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.24; extra == "dev"
 Requires-Dist: ruff>=0.6; extra == "dev"
+Provides-Extra: ambient
+Requires-Dist: librosa>=0.10; extra == "ambient"
 Dynamic: license-file
 
 # youtube-auto-dub
@@ -69,6 +71,7 @@ sudo apt install ffmpeg
 git clone https://github.com/heyncth/youtube-auto-dub.git
 cd youtube-auto-dub
 pip install .
+pip install ".[ambient]"  # optional: background-music mixing (librosa)
 ```
 
 For GPU:
@@ -126,14 +129,15 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
 
 ## Configuration
 
-All defaults are centralized in `youtube_auto_dub/models.py` and can be overridden via environment variables:
+All defaults are centralized in `youtube_auto_dub/settings.py` and can be overridden via environment variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `YAD_CACHE_DIR` | `./.cache` | Download cache + pipeline caches |
-| `YAD_TEMP_DIR` | `./temp` | Intermediates (cleaned by pattern each run) |
+| `YAD_TEMP_DIR` | `./temp` | Intermediates (swept after a successful run) |
 | `YAD_OUTPUT_DIR` | `./output` | Final videos |
-| `YAD_SAMPLE_RATE` | `24000` | TTS / export sample rate |
+| `YAD_SAMPLE_RATE` | `24000` | TTS sample rate |
+| `YAD_EXPORT_SR` | `16000` | Source audio export rate (Whisper-native) |
 | `YAD_AMBIENT_GAIN` | `0.15` | Background music volume |
 
 Voices are mapped in `youtube_auto_dub/language_map.json`. Edit to add languages or change voices:
@@ -163,10 +167,11 @@ Everything lives in `YAD_CACHE_DIR/<video_id>/`:
 | `<video_id>.mp4`, `<video_id>.wav` | Source media (re-download skipped when present) |
 | `segments_<model>.json` | Transcription, keyed by Whisper model |
 | `trans_<model>_<src>_<tgt>.json` | Translation, keyed by model and language pair |
+| `tts/<key>.wav` | Synthesized speech per segment, keyed by engine+voice+text (crash-resume safe) |
 
 A rerun with the same flags skips download, transcription, and translation — it goes straight to TTS and render. Change the Whisper model or target language and only that step re-runs. Delete the video's folder to force a full run.
 
-Files that are re-created each run (`tts_*.wav`, `dub_*.wav`, `subtitles.srt`, ...) are cleaned from `YAD_TEMP_DIR` at startup by pattern; other files in that directory are left alone.
+Intermediates that are re-created each run (`dub_*.wav`, `subtitles.srt`, ...) live in `YAD_TEMP_DIR` and are swept **only after a successful run** — if processing crashes you keep the intermediates for debugging. TTS clips are cached under the video's cache folder, so reruns and resumed runs skip synthesis.
 
 Final videos land in `output/Output_<mode>_<langs>_<video_id>.mp4`.
 
@@ -183,26 +188,28 @@ Final videos land in `output/Output_<mode>_<langs>_<video_id>.mp4`.
 
 ```
 youtube_auto_dub/
-├── __init__.py       # Package version
-├── __main__.py       # python -m support
-├── cli.py            # argparse with global-standard flags
-├── core.py           # Pipeline orchestrator (7-step run)
-├── models.py         # Dataclasses + all centralized constants
-├── audio.py          # Chunking, mixing, tempo align, loudness, render
-├── speech.py         # Whisper ASR with VAD & metadata prompt
-├── subs.py           # SRT parsing, resplit, refinement
-├── voice.py          # Edge TTS + Qwen3-TTS synthesis
-├── googlev4.py       # Google Translate (RPC + scrape)
-├── youtube.py        # yt-dlp wrapper with metadata
-├── ui.py             # Rich console helpers
-└── language_map.json # Language → voice mappings
+├── __init__.py            # Package version
+├── __main__.py            # python -m support
+├── command_line.py        # argparse with global-standard flags
+├── pipeline.py            # Pipeline orchestrator (7-step run)
+├── settings.py            # Dataclasses + all centralized constants
+├── audio_processing.py    # Chunking, mixing, tempo align, loudness, render
+├── transcription.py       # Whisper ASR with VAD & metadata prompt
+├── subtitles.py           # SRT parsing, resplit, refinement
+├── speech_synthesis.py    # Edge TTS + Qwen3-TTS synthesis
+├── translator.py          # Google Translate (RPC + scrape)
+├── downloader.py          # yt-dlp wrapper with metadata
+├── console_ui.py          # Rich console helpers
+└── language_map.json      # Language → voice mappings
 tests/
-├── test_models.py    # Dataclass tests
-├── test_googlev4.py  # Translation logic tests (no network)
-├── test_audio.py     # Grouping + tempo budget tests
-└── test_voice.py     # Voice lookup tests
+├── test_settings.py       # Dataclass tests
+├── test_translator.py     # Translation logic tests (no network)
+├── test_audio_processing.py  # Grouping, loudnorm, tempo budget tests
+└── test_speech_synthesis.py  # Voice lookup + cache key tests
 .github/workflows/
 └── ci.yml            # Ruff lint + pytest
+scripts/
+└── generate_lang_map.py  # Dev tool: rebuilds language_map.json from Edge voice list
 ```
 
 ---

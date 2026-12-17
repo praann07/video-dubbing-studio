@@ -11,7 +11,8 @@ from typing import List, Optional
 import numpy as np
 import soundfile as sf
 
-from youtube_auto_dub.models import (
+from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.settings import (
     AUDIO_CROSSFADE_IN_MS,
     AUDIO_CROSSFADE_OUT_MS,
     AUDIO_DEFAULT_AMBIENT_GAIN,
@@ -41,7 +42,6 @@ from youtube_auto_dub.models import (
     TEMPO_UNDERBUDGET_RATIO,
     SubtitleSegment,
 )
-from youtube_auto_dub.ui import console
 
 log = logging.getLogger(__name__)
 SR = SR_TTS
