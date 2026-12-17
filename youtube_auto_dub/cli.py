@@ -22,8 +22,8 @@ def _parser() -> argparse.ArgumentParser:
     # ── Language ──────────────────────────────────────────────────────
     lang = p.add_argument_group("Language")
     lang.add_argument("-l", "--lang", default="en", help="Target language code (default: en)")
-    lang.add_argument("-s", "--sub-lang", help="Subtitle language (overrides --lang)")
-    lang.add_argument("-d", "--dub-lang", help="Dubbing language (overrides --lang)")
+    lang.add_argument("-s", "--sub-lang", dest="lang_sub", help="Subtitle language (overrides --lang)")
+    lang.add_argument("-d", "--dub-lang", dest="lang_dub", help="Dubbing language (overrides --lang)")
 
     # ── Mode ──────────────────────────────────────────────────────────
     mode = p.add_argument_group("Mode")
@@ -34,7 +34,12 @@ def _parser() -> argparse.ArgumentParser:
 
     # ── Model ─────────────────────────────────────────────────────────
     mdl = p.add_argument_group("Model")
-    mdl.add_argument("--model", "--whisper", help="Whisper model size: tiny, base, small, medium, large (default: base)")
+    mdl.add_argument(
+        "--model",
+        "--whisper",
+        dest="whisper_model",
+        help="Whisper model size: tiny, base, small, medium, large (default: base)",
+    )
     mdl.add_argument("-b", "--browser", help="Browser for cookie auth: chrome, edge, firefox")
 
     # ── Engine ────────────────────────────────────────────────────────
@@ -42,14 +47,14 @@ def _parser() -> argparse.ArgumentParser:
     eng.add_argument(
         "-e", "--tts-engine", choices=["edge", "qwen"], default=DEFAULT_TTS_ENGINE, help=f"TTS engine (default: {DEFAULT_TTS_ENGINE})"
     )
-    eng.add_argument("--voice", help="Voice persona for Qwen3-TTS: narrator-m, young-f, etc.")
-    eng.add_argument("--voice-clone", action="store_true", help="Auto-clone voice from source audio (Qwen3-TTS only)")
+    eng.add_argument("--voice", dest="voice_theme", help="Voice persona for Qwen3-TTS: narrator-m, young-f, etc.")
+    eng.add_argument("--voice-clone", action="store_true", dest="auto_clone", help="Auto-clone voice from source audio (Qwen3-TTS only)")
 
     # ── Processing ────────────────────────────────────────────────────
     proc = p.add_argument_group("Processing")
     proc.add_argument("--no-tempo", action="store_true", help="Disable tempo alignment (paste at original speed)")
     proc.add_argument("--no-vad", action="store_true", help="Disable voice-activity detection")
-    proc.add_argument("--bg-music", action="store_true", help="Mix original background audio into dub")
+    proc.add_argument("--bg-music", action="store_true", dest="preserve_bg", help="Mix original background audio into dub")
     proc.add_argument("-o", "--output-dir", help="Output directory (default: ./output)")
 
     # ── Info ──────────────────────────────────────────────────────────
@@ -84,16 +89,7 @@ def main():
     p = _parser()
     args = p.parse_args()
 
-    # Normalise internal attribute names for core.py
-    args.lang_sub = args.sub_lang
-    args.lang_dub = args.dub_lang
-    args.voice_theme = args.voice
-    args.auto_clone = args.voice_clone
-    args.preserve_bg = args.bg_music
-    args.whisper_model = args.model
-
     _clean_temp()
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
         asyncio.run(run(args))

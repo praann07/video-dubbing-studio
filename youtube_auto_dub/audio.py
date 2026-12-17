@@ -199,7 +199,6 @@ def align_segments(
     seg_info: List[dict],
     source_duration: float,
     output: Path,
-    mode: str = "auto",
     max_speed: float = None,
     gap_ms: int = None,
 ) -> Path:
@@ -227,15 +226,12 @@ def align_segments(
         )
         ratio = actual / budget
 
-        if mode == "auto":
-            if ratio > TEMPO_OVERBUDGET_RATIO:
-                audio = _stretch(s["wav_path"], min(ratio, max_speed), Path(str(s["wav_path"]).replace(".wav", "_sped.wav")), sr)
-            elif ratio < TEMPO_UNDERBUDGET_RATIO:
-                target = max(ratio / TEMPO_SLOWDOWN_DIVISOR, TEMPO_SLOWDOWN_FLOOR)
-                if target < 0.95:
-                    audio = _stretch(s["wav_path"], target, Path(str(s["wav_path"]).replace(".wav", "_slow.wav")), sr)
-                else:
-                    audio = raw
+        if ratio > TEMPO_OVERBUDGET_RATIO:
+            audio = _stretch(s["wav_path"], min(ratio, max_speed), Path(str(s["wav_path"]).replace(".wav", "_sped.wav")), sr)
+        elif ratio < TEMPO_UNDERBUDGET_RATIO:
+            target = max(ratio / TEMPO_SLOWDOWN_DIVISOR, TEMPO_SLOWDOWN_FLOOR)
+            if target < 0.95:
+                audio = _stretch(s["wav_path"], target, Path(str(s["wav_path"]).replace(".wav", "_slow.wav")), sr)
             else:
                 audio = raw
         else:
