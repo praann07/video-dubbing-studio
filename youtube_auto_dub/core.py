@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from youtube_auto_dub.models import (
     DEFAULT_TTS_ENGINE,
     TEMP_DIR,
     TTS_CONCURRENCY,
+    VOICE_MIN_FILE_SIZE,
     WHISPER_DEFAULT_MODEL,
     SubtitleSegment,
 )
@@ -35,6 +37,7 @@ from youtube_auto_dub.voice import (
     resolve_persona,
     speak_edge,
     speak_qwen,
+    tts_cache_key,
 )
 from youtube_auto_dub.youtube import download_project
 
@@ -190,33 +193,37 @@ async def run(args) -> None:
                 )
                 console.step(f"Persona: {persona}")
 
-            # Generate TTS per segment
+            # Generate TTS per segment; cache keyed by engine+voice+text so
+            # reruns and crash-resumes skip finished synthesis
             voice = pick_voice(dub_lang, args.gender) if tts_engine != "qwen" else None
             sem = asyncio.Semaphore(TTS_CONCURRENCY)
+            tts_cache_dir = project.project_dir / "tts"
+            tts_cache_dir.mkdir(parents=True, exist_ok=True)
 
-            async def run_edge(text: str, dest: Path) -> None:
-                # Bounded: hundreds of parallel requests get rate-limited
-                async with sem:
-                    await speak_edge(text, voice, dest)
-
-            tasks = []
-            for i, seg in enumerate(project.segments):
-                seg.tts_audio_path = TEMP_DIR / f"tts_{i}.wav"
+            async def synth(i: int, seg: SubtitleSegment) -> None:
+                seg.tts_audio_path = tts_cache_dir / tts_cache_key(
+                    tts_engine, voice or "", str(sample or ""), seg.translated_text_dub
+                )
+                if seg.tts_audio_path.exists() and seg.tts_audio_path.stat().st_size >= VOICE_MIN_FILE_SIZE:
+                    console.step(f"TTS cache hit seg {i}")
+                    return
+                dest = TEMP_DIR / f"tts_{i}.wav"
                 if tts_engine == "qwen":
-                    tasks.append(
-                        speak_qwen(
-                            seg.translated_text_dub,
-                            seg.tts_audio_path,
-                            voice_sample=Path(sample) if sample else None,
-                            ref_text=ref_txt,
-                            language=dub_lang,
-                            device=f"{device}:0",
-                        )
+                    await speak_qwen(
+                        seg.translated_text_dub,
+                        dest,
+                        voice_sample=Path(sample) if sample else None,
+                        ref_text=ref_txt,
+                        language=dub_lang,
+                        device=f"{device}:0",
                     )
                 else:
-                    tasks.append(run_edge(seg.translated_text_dub, seg.tts_audio_path))
+                    # Bounded: hundreds of parallel requests get rate-limited
+                    async with sem:
+                        await speak_edge(seg.translated_text_dub, voice, dest)
+                os.replace(str(dest), str(seg.tts_audio_path))
 
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*[synth(i, seg) for i, seg in enumerate(project.segments)])
             stages.append(("Synthesize", time.perf_counter() - t0))
 
             # ── 5. Assemble & finalise ────────────────────────────────

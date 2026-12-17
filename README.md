@@ -140,10 +140,11 @@ Everything lives in `YAD_CACHE_DIR/<video_id>/`:
 | `<video_id>.mp4`, `<video_id>.wav` | Source media (re-download skipped when present) |
 | `segments_<model>.json` | Transcription, keyed by Whisper model |
 | `trans_<model>_<src>_<tgt>.json` | Translation, keyed by model and language pair |
+| `tts/<key>.wav` | Synthesized speech per segment, keyed by engine+voice+text (crash-resume safe) |
 
 A rerun with the same flags skips download, transcription, and translation — it goes straight to TTS and render. Change the Whisper model or target language and only that step re-runs. Delete the video's folder to force a full run.
 
-Files that are re-created each run (`tts_*.wav`, `dub_*.wav`, `subtitles.srt`, ...) are cleaned from `YAD_TEMP_DIR` at startup by pattern; other files in that directory are left alone.
+Intermediates that are re-created each run (`dub_*.wav`, `subtitles.srt`, ...) live in `YAD_TEMP_DIR` and are swept **only after a successful run** — if processing crashes you keep the intermediates for debugging. TTS clips are cached under the video's cache folder, so reruns and resumed runs skip synthesis.
 
 Final videos land in `output/Output_<mode>_<langs>_<video_id>.mp4`.
 

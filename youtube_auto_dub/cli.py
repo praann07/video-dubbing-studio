@@ -89,8 +89,6 @@ def main():
     p = _parser()
     args = p.parse_args()
 
-    _clean_temp()
-
     try:
         asyncio.run(run(args))
     except KeyboardInterrupt:
@@ -98,3 +96,6 @@ def main():
     except Exception as e:
         console.print(f"\n[red]Error: {e}[/red]")
         raise SystemExit(1)
+    else:
+        # Keep intermediates on failure for debugging; sweep only after success
+        _clean_temp()

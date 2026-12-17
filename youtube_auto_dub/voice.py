@@ -1,6 +1,7 @@
 """Multi-engine speech synthesis: edge-tts default, Qwen3-TTS optional."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import subprocess
@@ -33,6 +34,12 @@ from youtube_auto_dub.models import (
 from youtube_auto_dub.ui import console
 
 log = logging.getLogger(__name__)
+
+
+def tts_cache_key(engine: str, voice: str, sample: str, text: str) -> str:
+    """Deterministic per-request key; reruns and crash-resumes skip finished files."""
+    raw = f"{engine}|{voice}|{sample}|{text}".encode("utf-8")
+    return hashlib.md5(raw).hexdigest()[:16] + ".wav"
 
 
 # ── Edge TTS voice lookup ───────────────────────────────────────────────
