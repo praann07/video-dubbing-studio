@@ -1,0 +1,244 @@
+# PROJECT OVERVIEW — youtube-auto-dub (living document)
+
+> **How this file works:** this is the single, always-current description of the
+> project. Every time a change lands in the repo, the relevant sections below are
+> updated and a line is appended to the Change Log at the bottom. If this file
+> and the code disagree, the code is right and this file is a bug.
+
+- **Last updated:** 2026-12-17
+- **Latest commit:** `8cea951` (perf: soundfile fast path, E402 fixes, hard-fail -o, path confinement)
+- **Tests:** 31 passing · **Lint:** ruff clean
+- **Verified end-to-end:** yes (19 s YouTube video, English + German dubs, warm reruns ~3 s)
+
+---
+
+## 1) WHAT PROBLEM DOES THIS SOLVE
+
+YouTube videos exist in one language. The rest of the world can't understand them,
+and professional dubbing costs thousands of dollars and takes weeks per video.
+
+**This project turns a YouTube URL (any source language) into a dubbed video in a
+target language (English by default), with subtitles** — keeping the original
+picture, the original timing, and a natural-sounding synthesized voice. It runs
+locally using free, proven engines: yt-dlp (download), faster-whisper (speech to
+text), Google Translate (meaning transfer), edge-tts / Qwen3-TTS (speech
+synthesis), FFmpeg (mixing and muxing).
+
+Primary use case: the internship assignment — "same video, same energy, just with
+natural English audio" — plus any long-form YouTube content (10–60 min) on
+consumer hardware.
+
+---
+
+## 2) HOW DOES IT SOLVE THIS PROBLEM
+
+The problem is decomposed into seven sub-problems, each handled by the cheapest
+tool that already solves it well (no re-implementation):
+
+| Sub-problem | Solution | Where |
+|---|---|---|
+| Get the video | yt-dlp download (3 retries, backoff), video-id sanitized for paths, audio extracted to 16 kHz mono WAV | `downloader.py` |
+| Speech → text with timestamps | faster-whisper: VAD speech clips → batched GPU inference → word timestamps; metadata prompt conditions the model; confidence gates (`no_speech_prob`, `avg_logprob`) drop music/hallucinations; text scrubbed | `transcription.py` |
+| Subtitle-sized chunks | long Whisper segments split at word gaps (`refine_segments`), then merged into ≤10 s / ≤84-char segments | `subtitles.py` + `audio_processing.py` |
+| Translate the meaning | Google Translate (unofficial RPC first, HTML scrape fallback), 25-segment batches with per-segment fallback, bounded retry/backoff, typed errors; skips when source == target; `--source-lang` override | `translator.py` + `pipeline.py` |
+| Speak naturally | **edge-tts** neural voices by language+gender (default), or Qwen3-TTS with voice cloning/personas (optional). Edge MP3 output transcoded to genuine PCM WAV; every clip cached under a SHA-256 key; bounded concurrency; per-segment failure isolation | `speech_synthesis.py` |
+| Fit into original timing + mix | each TTS clip placed at its source slot, gently time-stretched with FFmpeg `atempo` only when needed (≤1.35× speed-up / ≥0.88× slowdown), cosine crossfades, silence-aware trim on the last clip; two-pass loudnorm to the original loudness; optional HPSS background preservation. `--no-tempo` places clips on a silent timeline (replaces the source audio) | `audio_processing.py` |
+| Render the final video | FFmpeg mux: new audio track + **video stream-copied** (no visual re-encode) when no subtitles are burned in; burns the SRT via `subtitles=` when enabled; FFmpeg errors surfaced with stderr | `audio_processing.py` |
+
+Cross-cutting design:
+
+- **One orchestrator, thin helpers.** Only `pipeline.py` knows the stage order; every
+  other module is a library of small functions.
+- **Every expensive result is cached** (download, transcription, translation, TTS),
+  keyed by its inputs, so reruns and crash-resumes skip finished work.
+- **All configuration in one file** (`settings.py` constants + env vars).
+- **Fail loudly, never silently**: translation failure aborts (no untranslated output
+  labeled success), render errors include FFmpeg stderr, `--output-dir` outside the
+  output root is a hard error, missing FFmpeg/FFprobe is a startup error.
+- **Defense at trust boundaries**: remote video ids sanitized, file writes confined to
+  pipeline-owned directories (`_confine`), subprocess calls use argument lists (no shell).
+- **Observable**: per-stage timing table printed at the end (Download / Transcribe /
+  Translate / Synthesize / Assemble / Subtitles / Render / TOTAL).
+
+Accepted trade-offs:
+- Translation uses unofficial Google endpoints (free, no key; brittle by nature — has
+  retry + scrape fallback + per-segment retry).
+- TTS is free-neural, not voice-cloned by default (cloning is opt-in, GPU-heavy).
+- Tempo adjustment is capped to avoid chipmunk/slow-motion artifacts.
+- Background-music preservation uses HPSS (crude but dependency-light, opt-in).
+
+---
+
+## 3) WORKFLOW OF THE ENTIRE REPO
+
+```text
+$ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID"             # console script
+$ python -m youtube_auto_dub "https://youtube.com/watch?v=VIDEO_ID"   # module
+
+defaults: target language = en, mode = both (subs + dub), engine = edge, ASR = base
+```
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 1 DOWNLOAD    yt-dlp → .cache/<id>/<id>.mp4 (retry ×3)                     │
+│               ffmpeg → .cache/<id>/<id>.wav (16 kHz mono)                  │
+│ 2 TRANSCRIBE  faster-whisper (VAD → batched → word timestamps + gates)     │
+│               → refine_segments (split) → group_segments (≤10s/84 chars)   │
+│               cache: segments_<model>.json                                 │
+│ 3 TRANSLATE   Google RPC→scrape, 25-seg batches, retries (sub/dub langs    │
+│               in parallel when different)                                  │
+│               cache: trans_<model>_<lang>_<srchash>_<tgt>.json             │
+│ 4 SYNTHESIZE  edge-tts per segment → real WAV (or qwen), bounded async     │
+│               cache: tts/<sha256>.wav  (per-segment, crash-resume safe)    │
+│ 5 ASSEMBLE    align_segments (atempo fit + crossfade + trim)               │
+│               → two-pass loudnorm → [optional ambient] → dub_final.wav     │
+│               (or --no-tempo: overlay_dub replaces the track)              │
+│ 6 SUBTITLES   write_srt → temp/<id>/subtitles.srt                          │
+│ 7 RENDER      ffmpeg mux: stream-copy video (+ burn subs if any) + AAC     │
+│               → output/Output_<mode>_<langs>_<id>.mp4                      │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+Every stage reports progress to the terminal and contributes to the final timing table.
+
+### 3.1 Repo layout
+
+```text
+youtube_auto_dub/            # the package (all executable code)
+tests/                       # pytest suite (31 tests, no network required)
+scripts/generate_lang_map.py # dev-only tool: rebuilds language_map.json
+.github/workflows/ci.yml     # CI: ruff + pytest on push/PR
+pyproject.toml               # packaging, deps (av<19 pin), console script, ruff/pytest config
+README.md                    # user-facing docs (install, usage, options, caching)
+PROJECT_OVERVIEW.md          # THIS FILE — living architecture/overview doc
+output/                      # final dubbed MP4s (gitignored)
+temp/                        # per-run intermediates, swept after success (gitignored)
+.cache/                      # downloads + transcription/translation/TTS caches (gitignored)
+```
+
+### 3.2 CLI surface (current)
+
+| Flag | Meaning |
+|---|---|
+| `url` (positional) | YouTube URL |
+| `-l/--lang` | target language for sub+dub (default `en`) |
+| `-s/--sub-lang`, `-d/--dub-lang` | per-track language overrides |
+| `--source-lang` | force the source language (skips Whisper detection) |
+| `-m/--mode` | `sub`, `dub`, `both` (default `both`) |
+| `-g/--gender` | voice gender `male`/`female` (default `female`) |
+| `--model/--whisper` | Whisper size: tiny/base/small/medium/large (default `base`) |
+| `-b/--browser` | cookies from browser (chrome/edge/firefox) for age-gated videos |
+| `-e/--tts-engine` | `edge` (default) or `qwen` |
+| `--voice` | Qwen persona (`narrator-m`, `young-f`, …) |
+| `--voice-clone` | auto-clone voice from the source audio (Qwen only) |
+| `--no-tempo` | disable tempo alignment (paste clips at original speed) |
+| `--no-vad` | disable voice-activity detection |
+| `--bg-music` | preserve background audio (HPSS ambient mix) |
+| `-o/--output-dir` | output directory — must be inside the repo `output/` root (hard error otherwise) |
+| `--version` | print version |
+
+Startup checks: `ffmpeg` and `ffprobe` must be on PATH (clear error if not).
+
+### 3.3 Disk layout / caching
+
+```text
+.cache/<video_id>/
+  <video_id>.mp4            source video (re-download skipped)
+  <video_id>.wav            source audio (16 kHz mono)
+  <video_id>_16k.wav        normalized copy only when input wasn't already 16k
+  segments_<model>.json     transcription cache (keyed by Whisper model)
+  trans_<model>_<src>_<srchash>_<tgt>.json   translation cache (source-hash keyed)
+  tts/<sha256>.wav          synthesized speech per segment (engine+voice+text keyed)
+temp/<video_id>/            intermediates of the current run (cleaned after success)
+output/Output_<mode>_<Langs>_<video_id>.mp4  final result
+```
+
+Env overrides: `YAD_CACHE_DIR`, `YAD_OUTPUT_DIR`, `YAD_TEMP_DIR`, `YAD_SAMPLE_RATE`,
+`YAD_EXPORT_SR`, `YAD_AMBIENT_GAIN`, `YAD_TRANSLATE_*`.
+
+---
+
+## 4) FILE-BY-FILE RESPONSIBILITIES
+
+Package `youtube_auto_dub/`:
+
+| File | Responsibility |
+|---|---|
+| `__init__.py` | package marker and `__version__ = "2.0.0"` |
+| `__main__.py` | enables `python -m youtube_auto_dub` → calls `command_line.main()` |
+| `command_line.py` | argparse CLI (all flags above), `_check_ffmpeg()` startup gate, `_clean_temp()` sweep-after-success, dispatches to `pipeline.run()` |
+| `console_ui.py` | Rich console wrapper (`Logger`: info/success/warning/error/step/header/status), forces UTF-8 stdout/stderr on Windows pipes |
+| `settings.py` | single source of config: directory constants (env-overridable, resolved), tuning constants (VAD/Whisper/tempo/TTS/translate/FFmpeg), dataclasses `SubtitleSegment` / `VideoMetadata` / `ProjectContext` (with `save_cache`/`load_cache`), language-map path, voice personas |
+| `downloader.py` | yt-dlp wrapper: 3 retries with backoff, `_safe_video_id()` sanitization, container-agnostic media discovery, metadata extraction, FFmpeg audio export (16 kHz mono, stderr surfaced) |
+| `transcription.py` | Whisper ASR: `_load_model()` cache, `_ensure_16k()` normalization, `_vad_clip_times()` (VAD), `_segments_from_stream()` (confidence gates + word timestamps), `transcribe()`, `build_hint()` metadata prompt, `_scrub()` cleanup |
+| `subtitles.py` | SRT parse/read (with `_confine` path guard), `_split_words()` gap-aware splitting, `_split_ratio()` proportional fallback, `refine_segments()` long-segment splitting |
+| `translator.py` | `GoogleTranslator`: RPC `MkEWBc` client (correct `f.req` envelope) + scrape fallback, bounded retry/backoff, `translate()`, `translate_batch()` (delimiter batching + per-segment fallback + warning), typed `TranslationError`/`RateLimitError`, async context manager |
+| `speech_synthesis.py` | `tts_cache_key()` (SHA-256), `pick_voice()` (lang→voice map), `speak_edge()` (edge-tts, retries/timeouts, MP3→real-WAV transcode via FFmpeg), `speak_qwen()` (chatterbox model, `asyncio.to_thread`), `resolve_persona()`, `auto_clone_voice()` |
+| `audio_processing.py` | the audio kitchen: `probe_duration()`, `group_segments()`, `write_srt()` (confined), `overlay_dub()` (replace track on silent timeline), `build_align_info()`, `_load_raw()` (soundfile fast path, FFmpeg fallback), `_stretch()` (atempo), `_crossfade()`, `_find_trim_point()`, `align_segments()` (budget fit, overlap warning), `_loudnorm_json()`/`_loudness()`, `_isolate_ambient()` (HPSS), `finalize_audio()` (two-pass loudnorm + ambient), `render_video()` (stream-copy vs burn-in, confined output, stderr surfaced) |
+| `pipeline.py` | the orchestrator: `run(args)` — resolves languages/engine/device, enforces output confinement, runs the 7 stages with cache checks, parallel sub/dub translation, per-segment TTS cache + isolation, per-run temp dir, assembles the timing table, prints output path |
+| `language_map.json` | data: language code → Edge TTS voice names (male/female) |
+
+Tests (`tests/`):
+
+| File | Covers |
+|---|---|
+| `test_settings.py` | dataclasses, path constants, lang-map path |
+| `test_translator.py` | source==target skip, empty text, RPC parse, f.req envelope, retry, typed errors, context manager, batching |
+| `test_audio_processing.py` | segment grouping limits, overlay REPLACES (not mixes), tempo budget, requires existing clips |
+| `test_speech_synthesis.py` | voice lookup, fallback gender, cache key determinism/sensitivity |
+| `test_downloader.py` | video-id sanitization (traversal/metachars) |
+
+---
+
+## 5) CURRENT STATE & LIMITATIONS
+
+State:
+- All stages implemented and end-to-end verified on real YouTube content
+  (EN dub, DE dub, `--no-tempo`), with caching demonstrated (warm reruns ~3 s for a 19 s video).
+- 31 unit tests, ruff clean; CI runs lint + tests on push.
+- Repo is a standalone (non-fork) public repo: https://github.com/praann07/video-dubbing-studio
+
+Known limitations (accepted, with upgrade path):
+1. Translation depends on unofficial Google endpoints — retry/fallback in place; a
+   keyed API (DeepL) would be an upgrade.
+2. No speaker diarization yet — one voice per video. Planned next feature:
+   resemblyzer (no token, CPU-friendly) or pyannote (better accuracy, needs HF token).
+3. Tempo cap (1.35×/0.88×) can leave minor overlap/drift on extreme length mismatches;
+   overlaps are warned about.
+4. Background preservation uses HPSS (harmonic/percussive), not real voice/music
+   separation; Demucs would be better but GPU-heavy.
+5. Very long videos (2 h) need ~700 MB RAM for the assembly timeline and take a few
+   minutes of Whisper time; fine on typical machines.
+6. Qwen3-TTS voice cloning is opt-in and GPU-oriented.
+
+---
+
+## 6) CHANGE LOG
+
+Format: `date — commit — one line`. Append only.
+
+- 2026-12-17 — (this file added) — `PROJECT_OVERVIEW.md` created as the living overview document.
+- 2026-12-17 — `8cea951` — soundfile fast path in `_load_raw` (16 clips 0.013 s), E402 import fixes, hard-fail `--output-dir`, path-confinement guards.
+- 2026-12-17 — `0adf781` — PyAV 19 pin (`av<19`), Google RPC `f.req` envelope fix (+test), UTF-8 console on Windows pipes.
+- 2026-12-17 — `be3ba0d` — removed accidental `.cline` tooling from repo, ignored it.
+- 2026-12-17 — `ab6e6e6` — split `transcription` into helpers, dropped VAD guard clips, typed translate errors + async CM, parallel sub/dub translation, per-run temp dir, ffmpeg startup check.
+- 2026-12-17 — `4aab261` — sanitize remote video id, resolve ffmpeg paths, surface audio-extraction errors (+ `test_downloader`).
+- 2026-12-17 — `5cd9277` — overlay_dub replaces original audio (+regression test), per-segment TTS isolation, Whisper confidence gates, yt-dlp retry, `--source-lang`, cache-key source hash.
+- 2026-12-17 — `e4c7bf6` — humanized module/test filenames (cli→command_line, core→pipeline, …).
+- 2026-12-17 — `32c3813` — real WAV from edge-tts, ffprobe duration fallback, event-loop-safe qwen, 16 kHz export, two-pass loudnorm, reviewer P0/P1 hardening.
+- 2026-12-17 — `a280b8c` — TTS stage checkpointing, CPU-scaled concurrency, cleanup-on-success.
+- 2026-12-17 — `52f3bec` — per-stage pipeline timing table + translate retry backoff.
+- 2026-12-17 — `14317c1` — argparse `dest=` cleanup, legacy `main.py` removed.
+- (earlier) — repo setup, refactors, README rewrite (pre-dates this log).
+
+---
+
+## 7) MAINTENANCE RULE
+
+After every change request:
+1. Implement the change in code.
+2. Update the affected section(s) of this file and append one line to the Change Log.
+3. Run `pytest` + `ruff`, then commit and push.
+
+`skipped: separate diagram files and a docs site — this single file is the map. Add
+more only when a reader actually needs them.`
