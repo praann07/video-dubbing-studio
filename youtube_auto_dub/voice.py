@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 
 # ── Edge TTS voice lookup ───────────────────────────────────────────────
 
+
 @lru_cache(maxsize=1)
 def _load_lang_map() -> dict:
     with open(LANG_MAP_PATH, encoding="utf-8") as f:
@@ -58,6 +59,7 @@ def pick_voice(lang: str, gender: str = "male") -> str:
 
 
 # ── Edge TTS ────────────────────────────────────────────────────────────
+
 
 async def speak_edge(text: str, voice: str, dest: Path, retries: int = None, timeout: int = None):
     if retries is None:
@@ -197,11 +199,25 @@ def auto_clone_voice(audio_path: Path, srt_entries: list[dict], dest_dir: Path) 
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / "clone.wav"
     subprocess.run(
-        ["ffmpeg", "-y", "-i", str(audio_path),
-         "-ss", str(srt_entries[best_i]["start"]),
-         "-to", str(srt_entries[best_j]["end"]),
-         "-ar", str(SR_TTS), "-ac", "1", "-c:a", "pcm_s16le", str(dest)],
-        check=True, capture_output=True,
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(audio_path),
+            "-ss",
+            str(srt_entries[best_i]["start"]),
+            "-to",
+            str(srt_entries[best_j]["end"]),
+            "-ar",
+            str(SR_TTS),
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            str(dest),
+        ],
+        check=True,
+        capture_output=True,
     )
     console.step(f"Auto-cloned {best_w} words ({best_i}-{best_j})")
     return dest

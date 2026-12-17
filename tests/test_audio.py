@@ -33,18 +33,19 @@ class TestGroupSegments:
 
 class TestAlignBudget:
     def test_target_dur_is_source_slot_not_tts_length(self):
-        seg = SubtitleSegment(start=0.0, end=2.0, source_text="x",
-                              tts_audio_path=Path("a.wav"))
+        seg = SubtitleSegment(start=0.0, end=2.0, source_text="x", tts_audio_path=Path("a.wav"))
         info = build_align_info([seg])
         # If this equals the TTS length, the speed-up branch can never run
         assert info[0]["target_dur"] == seg.duration == 2.0
 
     def test_overlong_clip_gets_sped_up(self, monkeypatch, tmp_path):
         import youtube_auto_dub.audio as audio
+
         stretched = []
 
         monkeypatch.setattr(
-            audio, "_load_raw",
+            audio,
+            "_load_raw",
             lambda path, s: np.zeros(int(2.0 * s), dtype=np.float32),
         )
 

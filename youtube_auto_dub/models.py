@@ -109,16 +109,12 @@ TRANSLATE_TIMEOUT = 30
 TRANSLATE_API_URL = "https://translate.google.com/_/TranslateWebserverUi/data/batchexecute"
 TRANSLATE_SCRAPE_URL = "https://translate.google.com/m"
 TRANSLATE_TOKEN_URL = "https://translate.google.com/"
-TRANSLATE_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-)
+TRANSLATE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 
 # ── YouTube / yt-dlp defaults ─────────────────────────────────────────────
 
-YT_FORMAT = (
-    "bestvideo[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best"
-)
+YT_FORMAT = "bestvideo[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best"
 YT_MIN_FILE_SIZE = 1024 * 100
 YT_AUDIO_EXPORT_SR = int(os.environ.get("YAD_SAMPLE_RATE", "24000"))
 
@@ -139,10 +135,7 @@ THEME_PROMPTS: Dict[str, str] = {
         "questioned the very fabric of existence, pushing boundaries through "
         "observation, experimentation, and sheer curiosity."
     ),
-    "Chinese": (
-        "大家好，今天我们将一起探索一些非常精彩的内容。"
-        "从古老的丝绸之路到现代的量子物理学，每一个发现都充满了惊喜和挑战。"
-    ),
+    "Chinese": ("大家好，今天我们将一起探索一些非常精彩的内容。从古老的丝绸之路到现代的量子物理学，每一个发现都充满了惊喜和挑战。"),
     "Japanese": (
         "皆さんこんにちは、今日はとても魅力的なテーマを一緒に探っていきましょう。"
         "歴史を通じて、哲学者や科学者たちは存在の本質を問い続けてきました。"

@@ -21,12 +21,14 @@ def parse_srt(text: str) -> List[dict]:
         m = re.match(r"([\d:,]+)\s*-->\s*([\d:,]+)", lines[1])
         if not m:
             continue
-        entries.append({
-            "id": lines[0].strip(),
-            "start": _ts_to_sec(m.group(1)),
-            "end": _ts_to_sec(m.group(2)),
-            "text": " ".join(lines[2:]),
-        })
+        entries.append(
+            {
+                "id": lines[0].strip(),
+                "start": _ts_to_sec(m.group(1)),
+                "end": _ts_to_sec(m.group(2)),
+                "text": " ".join(lines[2:]),
+            }
+        )
     return entries
 
 
@@ -52,11 +54,13 @@ def _split_words(words: List[dict], max_chars: int, max_dur: float) -> List[dict
             up_to = len(buf)
         if up_to > 0:
             chunk_text = " ".join(w.get("word", "") for w in buf[:up_to]).strip()
-            chunks.append({
-                "start": bstart,
-                "end": buf[up_to - 1].get("end", bstart),
-                "text": chunk_text,
-            })
+            chunks.append(
+                {
+                    "start": bstart,
+                    "end": buf[up_to - 1].get("end", bstart),
+                    "text": chunk_text,
+                }
+            )
         buf = buf[up_to:]
         btext = " ".join(w.get("word", "") for w in buf).strip() if buf else ""
         bstart = next((w.get("start") for w in buf if w.get("start") is not None), None)

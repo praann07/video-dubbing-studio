@@ -93,10 +93,11 @@ def transcribe(
         wav = audio.with_name(audio.stem + "_16k.wav")
         if not wav.exists():
             import subprocess
+
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER),
-                 "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
-                check=True, capture_output=True,
+                ["ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER), "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
+                check=True,
+                capture_output=True,
             )
 
     # VAD
@@ -108,12 +109,15 @@ def transcribe(
     total_samples = samples.shape[0]
 
     if use_vad:
-        clips = get_speech_timestamps(samples, VadOptions(
-            max_speech_duration_s=model.feature_extractor.chunk_length,
-            min_silence_duration_ms=VAD_MIN_SILENCE_MS,
-            speech_pad_ms=VAD_SPEECH_PAD_MS,
-            threshold=VAD_THRESHOLD,
-        ))
+        clips = get_speech_timestamps(
+            samples,
+            VadOptions(
+                max_speech_duration_s=model.feature_extractor.chunk_length,
+                min_silence_duration_ms=VAD_MIN_SILENCE_MS,
+                speech_pad_ms=VAD_SPEECH_PAD_MS,
+                threshold=VAD_THRESHOLD,
+            ),
+        )
         guard = int(VAD_GUARD_SECONDS * sr)
         if clips:
             if clips[0]["start"] > guard:
@@ -128,8 +132,11 @@ def transcribe(
 
     pipe = BatchedInferencePipeline(model=model)
     kw = dict(
-        batch_size=batch, language=language, beam_size=beam,
-        word_timestamps=True, clip_timestamps=clip_sec,
+        batch_size=batch,
+        language=language,
+        beam_size=beam,
+        word_timestamps=True,
+        clip_timestamps=clip_sec,
         condition_on_previous_text=True,
         temperature=WHISPER_TEMPERATURES,
         compression_ratio_threshold=WHISPER_COMPRESSION_RATIO_THRESHOLD,
@@ -159,11 +166,23 @@ def transcribe(
 def _is_16k_mono(path: Path) -> bool:
     try:
         import subprocess
+
         res = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0",
-             "-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0",
-             str(path)],
-            capture_output=True, text=True, check=True,
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate,channels",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
         )
         parts = res.stdout.strip().split(",")
         return len(parts) == 2 and parts[0].strip() == str(SR_WHISPER) and parts[1].strip() == "1"

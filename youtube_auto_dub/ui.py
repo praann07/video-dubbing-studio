@@ -4,15 +4,17 @@ from rich.align import Align
 from rich.console import Console
 from rich.theme import Theme
 
-custom_theme = Theme({
-    "info": "#93c5fd",
-    "success": "#86efac",
-    "warning": "#fde68a",
-    "error": "#fca5a5",
-    "debug": "#9ca3af",
-    "loading": "#93c5fd",
-    "step": "#86efac",
-})
+custom_theme = Theme(
+    {
+        "info": "#93c5fd",
+        "success": "#86efac",
+        "warning": "#fde68a",
+        "error": "#fca5a5",
+        "debug": "#9ca3af",
+        "loading": "#93c5fd",
+        "step": "#86efac",
+    }
+)
 
 
 class Logger:

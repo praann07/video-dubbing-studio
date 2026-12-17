@@ -134,7 +134,7 @@ class GoogleTranslator:
         out: List[str] = []
 
         for i in range(0, len(texts), BATCH_CHUNK):
-            chunk = texts[i:i + BATCH_CHUNK]
+            chunk = texts[i : i + BATCH_CHUNK]
             combined = delimiter.join([t if t.strip() else " " for t in chunk])
             translated = await self.translate(combined, source=source, target=target)
             results = [t.strip() for t in translated.split("|||")]

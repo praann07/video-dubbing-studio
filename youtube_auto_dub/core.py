@@ -89,9 +89,7 @@ async def run(args) -> None:
         if cached:
             console.step("Using cached transcription")
             project.segments = [
-                SubtitleSegment(start=s["start"], end=s["end"],
-                                source_text=s["source_text"], index=i)
-                for i, s in enumerate(cached)
+                SubtitleSegment(start=s["start"], end=s["end"], source_text=s["source_text"], index=i) for i, s in enumerate(cached)
             ]
             lang_detected = cached[0].get("lang")
         else:
@@ -112,8 +110,7 @@ async def run(args) -> None:
             project.segments = group_segments(raw)
 
             cache_data = [
-                {"index": i, "start": s.start, "end": s.end,
-                 "source_text": s.source_text, "lang": lang_detected}
+                {"index": i, "start": s.start, "end": s.end, "source_text": s.source_text, "lang": lang_detected}
                 for i, s in enumerate(project.segments)
             ]
             project.save_cache(seg_cache_key, cache_data)
@@ -133,9 +130,7 @@ async def run(args) -> None:
             console.step(f"Translating {len(texts)} segs -> {target.upper()}")
             xl = GoogleTranslator()
             try:
-                out = await xl.translate_batch(
-                    texts, source=lang_detected or "auto", target=target
-                )
+                out = await xl.translate_batch(texts, source=lang_detected or "auto", target=target)
             finally:
                 await xl.close()
             project.save_cache(key, out)
@@ -176,12 +171,13 @@ async def run(args) -> None:
                 srt_path = TEMP_DIR / "ref.srt"
                 write_srt(project.segments, srt_path)
                 entries = read_srt(str(srt_path))
-                sample = auto_clone_voice(project.audio_path, entries,
-                                          project.project_dir / "clone")
+                sample = auto_clone_voice(project.audio_path, entries, project.project_dir / "clone")
 
             if tts_engine == "qwen" and persona and not sample:
                 sample, ref_txt = resolve_persona(
-                    persona, dub_lang, device=f"{device}:0",
+                    persona,
+                    dub_lang,
+                    device=f"{device}:0",
                 )
                 console.step(f"Persona: {persona}")
 
@@ -198,12 +194,16 @@ async def run(args) -> None:
             for i, seg in enumerate(project.segments):
                 seg.tts_audio_path = TEMP_DIR / f"tts_{i}.wav"
                 if tts_engine == "qwen":
-                    tasks.append(speak_qwen(
-                        seg.translated_text_dub, seg.tts_audio_path,
-                        voice_sample=Path(sample) if sample else None,
-                        ref_text=ref_txt, language=dub_lang,
-                        device=f"{device}:0",
-                    ))
+                    tasks.append(
+                        speak_qwen(
+                            seg.translated_text_dub,
+                            seg.tts_audio_path,
+                            voice_sample=Path(sample) if sample else None,
+                            ref_text=ref_txt,
+                            language=dub_lang,
+                            device=f"{device}:0",
+                        )
+                    )
                 else:
                     tasks.append(run_edge(seg.translated_text_dub, seg.tts_audio_path))
 
@@ -217,15 +217,15 @@ async def run(args) -> None:
                 raw_mix = TEMP_DIR / "dub_raw.wav"
                 align_segments(build_align_info(project.segments), src_dur, raw_mix)
                 finalize_audio(
-                    raw_mix, project.audio_path,
+                    raw_mix,
+                    project.audio_path,
                     project.dub_audio_path,
                     match_loudness=True,
                     mix_ambient=keep_bg,
                     ambient_gain=AUDIO_DEFAULT_AMBIENT_GAIN if keep_bg else 0.0,
                 )
             else:
-                overlay_dub(project.audio_path, project.segments,
-                            project.dub_audio_path)
+                overlay_dub(project.audio_path, project.segments, project.dub_audio_path)
 
             console.success("Dubbing complete")
 

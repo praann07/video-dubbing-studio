@@ -1,22 +1,6 @@
-# Python
+﻿venv/
 __pycache__/
-*.py[cod]
-*.egg-info/
-dist/
-build/
-.pytest_cache/
-*.egg
-
-# Project runtime
+*.pyc
 .cache/
 temp/
 output/
-*.mp4
-*.wav
-*.mp3
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
