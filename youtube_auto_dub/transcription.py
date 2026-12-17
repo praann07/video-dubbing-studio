@@ -151,6 +151,12 @@ def transcribe(
 
     raw = []
     for seg in segs_gen:
+        # Confidence gates: throw out music-only / hallucinated segments
+        if getattr(seg, "no_speech_prob", 0.0) > WHISPER_NO_SPEECH_THRESHOLD:
+            continue
+        lp = getattr(seg, "avg_logprob", None)
+        if lp is not None and lp < WHISPER_LOG_PROB_THRESHOLD:
+            continue
         d = {"start": seg.start, "end": seg.end, "text": _scrub(seg.text.strip())}
         if seg.words:
             d["words"] = [{"word": w.word, "start": w.start, "end": w.end} for w in seg.words]

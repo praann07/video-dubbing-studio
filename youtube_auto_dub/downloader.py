@@ -1,12 +1,16 @@
 """yt-dlp wrapper for downloading YouTube videos with metadata."""
 
 import subprocess
+import time
 from typing import Optional
 
 import yt_dlp
 
 from youtube_auto_dub.console_ui import console
 from youtube_auto_dub.settings import CACHE_DIR, YT_AUDIO_EXPORT_SR, YT_FORMAT, YT_MIN_FILE_SIZE, ProjectContext, VideoMetadata
+
+_YTDL_RETRIES = 3
+_YTDL_BACKOFF = 2.0
 
 
 def _extract_metadata(info: dict) -> VideoMetadata:
@@ -36,22 +40,35 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
     if browser:
         opts["cookiesfrombrowser"] = (browser.lower(),)
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        video_id = info["id"]
-        vdir = CACHE_DIR / video_id
-        vdir.mkdir(parents=True, exist_ok=True)
-        # Container may be non-mp4 if negotiation fell back; take what landed
-        videos = sorted(
-            (p for p in vdir.iterdir() if p.is_file() and p.suffix.lower() not in (".wav", ".json", ".part")),
-            key=lambda p: p.stat().st_size,
-            reverse=True,
-        )
-        if not videos:
-            raise RuntimeError(f"yt-dlp produced no media file for {video_id}")
-        video_path = videos[0]
-        audio_path = vdir / f"{video_id}.wav"
-        metadata = _extract_metadata(info)
+    last_error = None
+    for attempt in range(_YTDL_RETRIES):
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            break
+        except Exception as e:
+            # YouTube throttling / signature rotation failures are transient
+            last_error = e
+            if attempt < _YTDL_RETRIES - 1:
+                console.warning(f"yt-dlp attempt {attempt + 1}/{_YTDL_RETRIES} failed: {e}; retrying")
+                time.sleep(_YTDL_BACKOFF * (attempt + 1))
+    else:
+        raise RuntimeError(f"yt-dlp failed after {_YTDL_RETRIES} attempts: {last_error}") from last_error
+
+    video_id = info["id"]
+    vdir = CACHE_DIR / video_id
+    vdir.mkdir(parents=True, exist_ok=True)
+    # Container may be non-mp4 if negotiation fell back; take what landed
+    videos = sorted(
+        (p for p in vdir.iterdir() if p.is_file() and p.suffix.lower() not in (".wav", ".json", ".part")),
+        key=lambda p: p.stat().st_size,
+        reverse=True,
+    )
+    if not videos:
+        raise RuntimeError(f"yt-dlp produced no media file for {video_id}")
+    video_path = videos[0]
+    audio_path = vdir / f"{video_id}.wav"
+    metadata = _extract_metadata(info)
 
     if not audio_path.exists() or audio_path.stat().st_size < YT_MIN_FILE_SIZE:
         console.step("Extracting audio format...")

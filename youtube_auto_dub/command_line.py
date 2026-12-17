@@ -24,6 +24,7 @@ def _parser() -> argparse.ArgumentParser:
     lang.add_argument("-l", "--lang", default="en", help="Target language code (default: en)")
     lang.add_argument("-s", "--sub-lang", dest="lang_sub", help="Subtitle language (overrides --lang)")
     lang.add_argument("-d", "--dub-lang", dest="lang_dub", help="Dubbing language (overrides --lang)")
+    lang.add_argument("--source-lang", dest="lang_src", help="Source language code (skips Whisper auto-detection)")
 
     # ── Mode ──────────────────────────────────────────────────────────
     mode = p.add_argument_group("Mode")

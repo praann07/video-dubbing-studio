@@ -76,13 +76,13 @@ AUDIO_HPSS_MARGIN = 4.0
 
 # ── Tempo stretch defaults ────────────────────────────────────────────────
 
-TEMPO_MAX_SPEED = 1.5
+TEMPO_MAX_SPEED = 1.35  # atempo preserves pitch; keep stretch gentle
 TEMPO_GAP_MS = 50
 TEMPO_TAIL_SECONDS = 2.0
 TEMPO_OVERBUDGET_RATIO = 1.05
 TEMPO_UNDERBUDGET_RATIO = 0.95
 TEMPO_SLOWDOWN_DIVISOR = 0.92
-TEMPO_SLOWDOWN_FLOOR = 0.82
+TEMPO_SLOWDOWN_FLOOR = 0.88
 
 
 # ── Voice / TTS defaults ──────────────────────────────────────────────────

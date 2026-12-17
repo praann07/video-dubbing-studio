@@ -94,6 +94,7 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
 | `--tts-engine` | `-e` | `edge` or `qwen` (default: `edge`) |
 | `--voice` | | Qwen3-TTS persona: `narrator-m`, `young-f`, etc. |
 | `--voice-clone` | | Auto-clone voice from source audio |
+| `--source-lang` | | Source language code (default: auto-detect) |
 | `--no-tempo` | | Disable tempo alignment |
 | `--no-vad` | | Disable voice-activity detection |
 | `--bg-music` | | Mix original background audio into dub |

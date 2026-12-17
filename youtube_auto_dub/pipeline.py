@@ -1,6 +1,7 @@
 """Core pipeline — orchestrates download → transcribe → translate → speak → assemble → render."""
 
 import asyncio
+import hashlib
 import logging
 import shutil
 import time
@@ -51,6 +52,8 @@ async def run(args) -> None:
     dub_lang = args.lang_dub or base_lang
     out_root = Path(args.output_dir) if getattr(args, "output_dir", None) else Path("output")
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    qwen_device = "cpu" if device == "cpu" else f"{device}:0"
+    source_lang = getattr(args, "lang_src", None) or None
     model_name = args.whisper_model or WHISPER_DEFAULT_MODEL
 
     tts_engine = getattr(args, "tts_engine", DEFAULT_TTS_ENGINE)
@@ -110,6 +113,7 @@ async def run(args) -> None:
                 project.audio_path,
                 model_name=model_name,
                 device=device,
+                language=source_lang,
                 hint=hint,
                 use_vad=not getattr(args, "no_vad", False),
             )
@@ -133,7 +137,8 @@ async def run(args) -> None:
 
         async def translate_cached(target: str) -> list:
             """Reuse cached output: reruns must not re-translate the video."""
-            key = f"trans_{model_name}_{lang_detected}_{target}"
+            src_hash = hashlib.sha256("|".join(texts).encode("utf-8")).hexdigest()[:8]
+            key = f"trans_{model_name}_{lang_detected}_{src_hash}_{target}"
             hit = project.load_cache(key)
             if isinstance(hit, list) and len(hit) == len(texts):
                 console.step(f"Using cached translation -> {target.upper()}")
@@ -141,7 +146,7 @@ async def run(args) -> None:
             console.step(f"Translating {len(texts)} segs -> {target.upper()}")
             xl = GoogleTranslator()
             try:
-                out = await xl.translate_batch(texts, source=lang_detected or "auto", target=target)
+                out = await xl.translate_batch(texts, source=source_lang or lang_detected or "auto", target=target)
             finally:
                 await xl.close()
             project.save_cache(key, out)
@@ -190,7 +195,7 @@ async def run(args) -> None:
                 sample, ref_txt = resolve_persona(
                     persona,
                     dub_lang,
-                    device=f"{device}:0",
+                    device=qwen_device,
                 )
                 console.step(f"Persona: {persona}")
 
@@ -219,13 +224,22 @@ async def run(args) -> None:
                             voice_sample=Path(sample) if sample else None,
                             ref_text=ref_txt,
                             language=dub_lang,
-                            device=f"{device}:0",
+                            device=qwen_device,
                         )
                     else:
                         await speak_edge(seg.translated_text_dub, voice, dest)
                 shutil.move(str(dest), str(seg.tts_audio_path))
 
-            await asyncio.gather(*[synth(i, seg) for i, seg in enumerate(project.segments)])
+            results = await asyncio.gather(
+                *[synth(i, seg) for i, seg in enumerate(project.segments)],
+                return_exceptions=True,
+            )
+            for i, seg in enumerate(project.segments):
+                if isinstance(results[i], BaseException):
+                    seg.tts_audio_path = None
+            n_failed = sum(1 for r in results if isinstance(r, BaseException))
+            if n_failed:
+                console.warning(f"{n_failed} segment(s) failed TTS and were skipped")
             stages.append(("Synthesize", time.perf_counter() - t0))
 
             # ── 5. Assemble & finalise ────────────────────────────────

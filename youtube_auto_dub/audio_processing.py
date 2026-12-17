@@ -16,7 +16,6 @@ from youtube_auto_dub.settings import (
     AUDIO_CROSSFADE_IN_MS,
     AUDIO_CROSSFADE_OUT_MS,
     AUDIO_DEFAULT_AMBIENT_GAIN,
-    AUDIO_DUB_GAIN_DB,
     AUDIO_FINAL_FADE_MS,
     AUDIO_FINAL_PAD_MS,
     AUDIO_HPSS_KERNEL,
@@ -129,18 +128,25 @@ def write_srt(segments: List[SubtitleSegment], path: Path):
 
 
 def overlay_dub(source_audio: Path, segments: List[SubtitleSegment], output: Path):
-    base = _load_raw(source_audio, SR) * (10 ** (AUDIO_DUB_GAIN_DB / 20))
+    """Paste translated speech at source timestamps, REPLACING the original track.
+
+    No tempo alignment (--no-tempo path): clips keep their natural speed and
+    the source audio is not mixed underneath.
+    """
+    dur = probe_duration(source_audio) or max((seg.end for seg in segments), default=0.0)
+    total = max(int(dur * SR), 1)
+    timeline = np.zeros(total, dtype=np.float32)
     for seg in segments:
         if seg.tts_audio_path and seg.tts_audio_path.exists():
             clip = _load_raw(seg.tts_audio_path, SR)
             i = int(seg.start * SR)
-            n = min(len(clip), len(base) - i)
+            n = min(len(clip), total - i)
             if n > 0:
-                base[i : i + n] += clip[:n]
-    pk = np.max(np.abs(base))
+                timeline[i : i + n] += clip[:n]
+    pk = np.max(np.abs(timeline))
     if pk > 1.0:
-        base /= pk
-    sf.write(output, base.astype(np.float32), SR)
+        timeline /= pk
+    sf.write(output, timeline.astype(np.float32), SR)
 
 
 def build_align_info(segments: List[SubtitleSegment]) -> List[dict]:
@@ -238,7 +244,7 @@ def align_segments(
     total = int((source_duration + tail) * sr)
     timeline = np.zeros(total, dtype=np.float32)
 
-    valid = sorted([s for s in seg_info if s.get("wav_path")], key=lambda s: s["start"])
+    valid = sorted([s for s in seg_info if s.get("wav_path") and s["wav_path"].exists()], key=lambda s: s["start"])
 
     for i, s in enumerate(valid):
         raw = _load_raw(s["wav_path"], sr)
