@@ -1,9 +1,20 @@
 """Subtitle parsing, splitting, and SRT generation — single unified layer."""
 
 import re
+from pathlib import Path
 from typing import List
 
-from youtube_auto_dub.settings import SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR
+from youtube_auto_dub.settings import CACHE_DIR, SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR, TEMP_DIR
+
+_ALLOWED_ROOTS = (TEMP_DIR, CACHE_DIR)
+
+
+def _confine(path: str) -> str:
+    """Resolve and assert path stays within pipeline-owned directories (CWE-22)."""
+    resolved = Path(path).resolve()
+    if not any(resolved.is_relative_to(root) for root in _ALLOWED_ROOTS):
+        raise ValueError(f"Path traversal blocked: {resolved} is outside allowed directories")
+    return str(resolved)
 
 
 def _ts_to_sec(ts: str) -> float:
@@ -33,7 +44,7 @@ def parse_srt(text: str) -> List[dict]:
 
 
 def read_srt(path: str) -> List[dict]:
-    with open(path, encoding="utf-8") as f:
+    with open(_confine(path), encoding="utf-8") as f:
         return parse_srt(f.read())
 
 

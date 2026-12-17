@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import shutil
 import subprocess
 import tempfile
 from functools import lru_cache
@@ -32,6 +33,8 @@ from youtube_auto_dub.settings import (
     VOICE_MIN_FILE_SIZE,
     VOICE_PERSONAS,
 )
+
+_FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +85,7 @@ async def speak_edge(text: str, voice: str, dest: Path, retries: int = None, tim
             c = edge_tts.Communicate(text, voice)
             await asyncio.wait_for(c.save(str(tmp)), timeout=timeout)
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(tmp), "-ac", "1", "-ar", str(SR_TTS), str(dest)],
+                [_FFMPEG, "-y", "-i", str(tmp), "-ac", "1", "-ar", str(SR_TTS), str(dest)],
                 check=True,
                 capture_output=True,
             )
@@ -218,7 +221,7 @@ def auto_clone_voice(audio_path: Path, srt_entries: list[dict], dest_dir: Path) 
     dest = dest_dir / "clone.wav"
     subprocess.run(
         [
-            "ffmpeg",
+            _FFMPEG,
             "-y",
             "-i",
             str(audio_path),

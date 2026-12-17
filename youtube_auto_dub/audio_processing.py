@@ -25,13 +25,16 @@ from youtube_auto_dub.settings import (
     AUDIO_SILENCE_FLOOR_DB,
     AUDIO_SILENCE_FRAME_MS,
     AUDIO_TRIM_BACKOFF,
+    CACHE_DIR,
     FFMPEG_AUDIO_CODEC,
     FFMPEG_MUX_VIDEO_CODEC,
     FFMPEG_VIDEO_CODEC,
+    OUTPUT_DIR,
     SEGMENT_GAP_THRESHOLD,
     SEGMENT_MAX_DURATION,
     SR_TTS,
     SUBTITLE_MAX_CHARS,
+    TEMP_DIR,
     TEMPO_GAP_MS,
     TEMPO_MAX_SPEED,
     TEMPO_OVERBUDGET_RATIO,
@@ -41,6 +44,19 @@ from youtube_auto_dub.settings import (
     TEMPO_UNDERBUDGET_RATIO,
     SubtitleSegment,
 )
+
+_FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
+_FFPROBE = shutil.which("ffprobe") or "ffprobe"
+
+_ALLOWED_ROOTS = (TEMP_DIR, CACHE_DIR, OUTPUT_DIR)
+
+
+def _confine(path: Path) -> Path:
+    """Resolve path and assert it stays within pipeline-owned directories (CWE-22)."""
+    resolved = path.resolve()
+    if not any(resolved.is_relative_to(root) for root in _ALLOWED_ROOTS):
+        raise ValueError(f"Path traversal blocked: {resolved} is outside allowed directories")
+    return resolved
 
 log = logging.getLogger(__name__)
 SR = SR_TTS
@@ -55,7 +71,7 @@ def probe_duration(path: Path) -> float:
         return 0.0
     res = subprocess.run(
         [
-            "ffprobe",
+            _FFPROBE,
             "-v",
             "error",
             "-show_entries",
@@ -118,6 +134,7 @@ def _stamp(sec: float) -> str:
 
 
 def write_srt(segments: List[SubtitleSegment], path: Path):
+    path = _confine(path)
     with open(path, "w", encoding="utf-8") as f:
         for i, seg in enumerate(segments, 1):
             txt = seg.translated_text_sub or seg.source_text
@@ -162,8 +179,20 @@ def build_align_info(segments: List[SubtitleSegment]) -> List[dict]:
 
 
 def _load_raw(wav_path: Path, sr: int) -> np.ndarray:
+    """Decode to mono float32 at `sr`.
+
+    Fast path: soundfile when the file already matches the rate (all TTS clips
+    are written at SR_TTS), avoiding one ffmpeg spawn per segment. Falls back
+    to a single ffmpeg call only for resampling or exotic containers.
+    """
+    try:
+        data, file_sr = sf.read(str(wav_path), dtype="float32")
+        if file_sr == sr:
+            return data.mean(axis=1) if data.ndim > 1 else data
+    except Exception:
+        pass
     res = subprocess.run(
-        ["ffmpeg", "-y", "-i", str(wav_path), "-ar", str(sr), "-ac", "1", "-f", "f32le", "-"],
+        [_FFMPEG, "-y", "-i", str(wav_path), "-ar", str(sr), "-ac", "1", "-f", "f32le", "-"],
         capture_output=True,
         check=True,
     )
@@ -181,7 +210,7 @@ def _stretch(wav_path: Path, factor: float, dst: Path, sr: int):
         r /= 0.5
     filts.append(f"atempo={r:.6f}")
     subprocess.run(
-        ["ffmpeg", "-y", "-i", str(wav_path), "-filter:a", ",".join(filts), "-ar", str(sr), "-ac", "1", str(dst)],
+        [_FFMPEG, "-y", "-i", str(wav_path), "-filter:a", ",".join(filts), "-ar", str(sr), "-ac", "1", str(dst)],
         capture_output=True,
         check=True,
     )
@@ -309,7 +338,7 @@ def align_segments(
 
 def _loudnorm_json(path: Path) -> dict:
     res = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+        [_FFMPEG, "-hide_banner", "-i", str(path), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
         capture_output=True,
         text=True,
     )
@@ -373,7 +402,7 @@ def finalize_audio(
             )
         subprocess.run(
             [
-                "ffmpeg",
+                _FFMPEG,
                 "-y",
                 "-i",
                 str(work),
@@ -402,7 +431,7 @@ def finalize_audio(
             )
             subprocess.run(
                 [
-                    "ffmpeg",
+                    _FFMPEG,
                     "-y",
                     "-i",
                     str(work),
@@ -441,7 +470,8 @@ def render_video(
     dub_audio_path: Optional[Path],
     output_path: Path,
 ):
-    cmd = ["ffmpeg", "-y", "-i", str(video_path)]
+    output_path = _confine(output_path)
+    cmd = [_FFMPEG, "-y", "-i", str(video_path)]
     if dub_audio_path:
         cmd.extend(["-i", str(dub_audio_path)])
     vf = []

@@ -1,6 +1,7 @@
 """yt-dlp wrapper for downloading YouTube videos with metadata."""
 
 import re
+import shutil
 import subprocess
 import time
 from typing import Optional
@@ -9,6 +10,8 @@ import yt_dlp
 
 from youtube_auto_dub.console_ui import console
 from youtube_auto_dub.settings import CACHE_DIR, YT_AUDIO_EXPORT_SR, YT_FORMAT, YT_MIN_FILE_SIZE, ProjectContext, VideoMetadata
+
+_FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 _YTDL_RETRIES = 3
 _YTDL_BACKOFF = 2.0
@@ -81,7 +84,7 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
         console.step("Extracting audio format...")
         res = subprocess.run(
             [
-                "ffmpeg",
+                _FFMPEG,
                 "-y",
                 "-i",
                 str(video_path.resolve()),

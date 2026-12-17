@@ -1,6 +1,8 @@
 """Speech-to-text with Whisper — VAD, prompt conditioning, resegmentation."""
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -22,6 +24,9 @@ from youtube_auto_dub.settings import (
     pick_whisper_compute_type,
 )
 from youtube_auto_dub.subtitles import refine_segments
+
+_FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
+_FFPROBE = shutil.which("ffprobe") or "ffprobe"
 
 
 def build_hint(meta: Optional[VideoMetadata]) -> Optional[str]:
@@ -77,10 +82,8 @@ def _ensure_16k(audio: Path) -> Path:
         return audio
     wav = audio.with_name(audio.stem + "_16k.wav")
     if not wav.exists():
-        import subprocess
-
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER), "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
+            [_FFMPEG, "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER), "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
             check=True,
             capture_output=True,
         )
@@ -179,11 +182,9 @@ def transcribe(
 
 def _is_16k_mono(path: Path) -> bool:
     try:
-        import subprocess
-
         res = subprocess.run(
             [
-                "ffprobe",
+                _FFPROBE,
                 "-v",
                 "error",
                 "-select_streams",

@@ -25,6 +25,7 @@ from youtube_auto_dub.downloader import download_project
 from youtube_auto_dub.settings import (
     AUDIO_DEFAULT_AMBIENT_GAIN,
     DEFAULT_TTS_ENGINE,
+    OUTPUT_DIR,
     TEMP_DIR,
     TTS_CONCURRENCY,
     VOICE_MIN_FILE_SIZE,
@@ -50,7 +51,14 @@ async def run(args) -> None:
     base_lang = args.lang
     sub_lang = args.lang_sub or base_lang
     dub_lang = args.lang_dub or base_lang
-    out_root = Path(args.output_dir) if getattr(args, "output_dir", None) else Path("output")
+    # Confine output to OUTPUT_DIR: reject any --output-dir that escapes it (CWE-22)
+    if getattr(args, "output_dir", None):
+        out_root = Path(args.output_dir).resolve()
+        if not out_root.is_relative_to(OUTPUT_DIR):
+            raise ValueError(f"--output-dir must be inside {OUTPUT_DIR} (got {out_root})")
+    else:
+        out_root = OUTPUT_DIR
+    out_root.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     qwen_device = "cpu" if device == "cpu" else f"{device}:0"
     source_lang = getattr(args, "lang_src", None) or None
