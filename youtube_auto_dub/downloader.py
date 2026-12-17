@@ -1,5 +1,6 @@
 """yt-dlp wrapper for downloading YouTube videos with metadata."""
 
+import re
 import subprocess
 import time
 from typing import Optional
@@ -11,6 +12,12 @@ from youtube_auto_dub.settings import CACHE_DIR, YT_AUDIO_EXPORT_SR, YT_FORMAT, 
 
 _YTDL_RETRIES = 3
 _YTDL_BACKOFF = 2.0
+
+
+def _safe_video_id(raw: str) -> str:
+    """Restrict a remote-supplied video id to path-safe characters (no traversal)."""
+    safe = re.sub(r"[^\w.-]", "_", str(raw or "")).lstrip(".")
+    return safe[:64] or "video"
 
 
 def _extract_metadata(info: dict) -> VideoMetadata:
@@ -55,7 +62,7 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
     else:
         raise RuntimeError(f"yt-dlp failed after {_YTDL_RETRIES} attempts: {last_error}") from last_error
 
-    video_id = info["id"]
+    video_id = _safe_video_id(info["id"])
     vdir = CACHE_DIR / video_id
     vdir.mkdir(parents=True, exist_ok=True)
     # Container may be non-mp4 if negotiation fell back; take what landed
@@ -72,12 +79,12 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
 
     if not audio_path.exists() or audio_path.stat().st_size < YT_MIN_FILE_SIZE:
         console.step("Extracting audio format...")
-        subprocess.run(
+        res = subprocess.run(
             [
                 "ffmpeg",
                 "-y",
                 "-i",
-                str(video_path),
+                str(video_path.resolve()),
                 "-vn",
                 "-acodec",
                 "pcm_s16le",
@@ -85,12 +92,13 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
                 str(YT_AUDIO_EXPORT_SR),
                 "-ac",
                 "1",
-                str(audio_path),
+                str(audio_path.resolve()),
             ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
         )
+        if res.returncode != 0:
+            raise RuntimeError(f"ffmpeg audio extraction failed: {res.stderr[-500:]}")
 
     console.step(f"Downloaded source ({video_id})")
     return ProjectContext(
