@@ -39,9 +39,6 @@ def read_srt(path: str) -> List[dict]:
 
 # ── Smart segment splitting ────────────────────────────────────────────
 
-_DEFAULT_MAX_CHARS = SUBTITLE_MAX_CHARS
-_DEFAULT_MAX_DUR = SUBTITLE_MAX_DUR
-
 
 def _split_words(words: List[dict], max_chars: int, max_dur: float) -> List[dict]:
     chunks = []
@@ -132,12 +129,12 @@ def refine_segments(segments: List[dict]) -> List[dict]:
     for seg in segments:
         text = seg.get("text", "").strip()
         s, e = seg["start"], seg["end"]
-        if len(text) <= _DEFAULT_MAX_CHARS and (e - s) <= _DEFAULT_MAX_DUR:
+        if len(text) <= SUBTITLE_MAX_CHARS and (e - s) <= SUBTITLE_MAX_DUR:
             out.append({"start": s, "end": e, "text": text})
             continue
         words = seg.get("words", [])
         if words and all("start" in w and "end" in w for w in words):
-            out.extend(_split_words(words, _DEFAULT_MAX_CHARS, _DEFAULT_MAX_DUR))
+            out.extend(_split_words(words, SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR))
         else:
-            out.extend(_split_ratio(text, s, e, _DEFAULT_MAX_CHARS))
+            out.extend(_split_ratio(text, s, e, SUBTITLE_MAX_CHARS))
     return out

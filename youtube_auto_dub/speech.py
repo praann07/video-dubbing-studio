@@ -160,6 +160,7 @@ def transcribe(
     if device == "cuda":
         torch.cuda.empty_cache()
 
+    raw = [s for s in raw if s["text"].strip()]
     return refine_segments(raw), detected
 
 

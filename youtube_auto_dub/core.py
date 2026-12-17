@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-import os
+import shutil
 import time
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from youtube_auto_dub.audio import (
     finalize_audio,
     group_segments,
     overlay_dub,
+    probe_duration,
     render_video,
     write_srt,
 )
@@ -45,7 +46,7 @@ log = logging.getLogger(__name__)
 
 
 async def run(args) -> None:
-    base_lang = args.lang or "en"
+    base_lang = args.lang
     sub_lang = args.lang_sub or base_lang
     dub_lang = args.lang_dub or base_lang
     out_root = Path(args.output_dir) if getattr(args, "output_dir", None) else Path("output")
@@ -208,20 +209,21 @@ async def run(args) -> None:
                     console.step(f"TTS cache hit seg {i}")
                     return
                 dest = TEMP_DIR / f"tts_{i}.wav"
-                if tts_engine == "qwen":
-                    await speak_qwen(
-                        seg.translated_text_dub,
-                        dest,
-                        voice_sample=Path(sample) if sample else None,
-                        ref_text=ref_txt,
-                        language=dub_lang,
-                        device=f"{device}:0",
-                    )
-                else:
-                    # Bounded: hundreds of parallel requests get rate-limited
-                    async with sem:
+                # Bounded: unbounded parallel requests get rate-limited (edge)
+                # or thrash the GPU (qwen's blocking synth runs in a worker thread)
+                async with sem:
+                    if tts_engine == "qwen":
+                        await speak_qwen(
+                            seg.translated_text_dub,
+                            dest,
+                            voice_sample=Path(sample) if sample else None,
+                            ref_text=ref_txt,
+                            language=dub_lang,
+                            device=f"{device}:0",
+                        )
+                    else:
                         await speak_edge(seg.translated_text_dub, voice, dest)
-                os.replace(str(dest), str(seg.tts_audio_path))
+                shutil.move(str(dest), str(seg.tts_audio_path))
 
             await asyncio.gather(*[synth(i, seg) for i, seg in enumerate(project.segments)])
             stages.append(("Synthesize", time.perf_counter() - t0))
@@ -231,7 +233,11 @@ async def run(args) -> None:
             t0 = time.perf_counter()
 
             if use_tempo:
-                src_dur = float(project.metadata.duration) if project.metadata else 0.0
+                src_dur = (
+                    float(project.metadata.duration)
+                    if project.metadata and project.metadata.duration
+                    else probe_duration(project.video_path)
+                )
                 raw_mix = TEMP_DIR / "dub_raw.wav"
                 align_segments(build_align_info(project.segments), src_dur, raw_mix)
                 finalize_audio(

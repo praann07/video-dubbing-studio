@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 def tts_cache_key(engine: str, voice: str, sample: str, text: str) -> str:
     """Deterministic per-request key; reruns and crash-resumes skip finished files."""
     raw = f"{engine}|{voice}|{sample}|{text}".encode("utf-8")
-    return hashlib.md5(raw).hexdigest()[:16] + ".wav"
+    return hashlib.sha256(raw).hexdigest()[:32] + ".wav"
 
 
 # ── Edge TTS voice lookup ───────────────────────────────────────────────
@@ -75,9 +75,18 @@ async def speak_edge(text: str, voice: str, dest: Path, retries: int = None, tim
         timeout = EDGE_TTS_TIMEOUT
     last = None
     for attempt in range(retries + 1):
+        tmp = Path(str(dest) + ".mp3")
         try:
+            # edge-tts only serves MP3; transcode to a real WAV so a .wav file
+            # is actually a WAV everywhere downstream
             c = edge_tts.Communicate(text, voice)
-            await asyncio.wait_for(c.save(str(dest)), timeout=timeout)
+            await asyncio.wait_for(c.save(str(tmp)), timeout=timeout)
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(tmp), "-ac", "1", "-ar", str(SR_TTS), str(dest)],
+                check=True,
+                capture_output=True,
+            )
+            tmp.unlink(missing_ok=True)
             if dest.exists() and dest.stat().st_size >= VOICE_MIN_FILE_SIZE:
                 return
             raise RuntimeError("Empty output")
@@ -88,6 +97,7 @@ async def speak_edge(text: str, voice: str, dest: Path, retries: int = None, tim
             last = e
             console.warning(f"Edge TTS error (attempt {attempt + 1}): {e}")
         dest.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         if attempt < retries:
             await asyncio.sleep(EDGE_TTS_RETRY_DELAY)
     raise last or RuntimeError("Edge TTS failed")
@@ -130,7 +140,8 @@ async def speak_qwen(
     for attempt in range(retries + 1):
         try:
             model = _qwen_model(device)
-            audio = model.synthesize(
+            audio = await asyncio.to_thread(
+                model.synthesize,
                 text,
                 voice_sample=str(voice_sample) if voice_sample else None,
                 ref_text=ref_text,

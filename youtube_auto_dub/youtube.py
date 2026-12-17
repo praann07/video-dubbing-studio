@@ -28,7 +28,7 @@ def _extract_metadata(info: dict) -> VideoMetadata:
 def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
     opts = {
         "format": YT_FORMAT,
-        "outtmpl": str(CACHE_DIR / "%(id)s.%(ext)s"),
+        "outtmpl": str(CACHE_DIR / "%(id)s" / "%(id)s.%(ext)s"),
         "merge_output_format": "mp4",
         "quiet": True,
         "no_warnings": True,
@@ -39,8 +39,18 @@ def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         video_id = info["id"]
-        video_path = CACHE_DIR / f"{video_id}.mp4"
-        audio_path = CACHE_DIR / f"{video_id}.wav"
+        vdir = CACHE_DIR / video_id
+        vdir.mkdir(parents=True, exist_ok=True)
+        # Container may be non-mp4 if negotiation fell back; take what landed
+        videos = sorted(
+            (p for p in vdir.iterdir() if p.is_file() and p.suffix.lower() not in (".wav", ".json", ".part")),
+            key=lambda p: p.stat().st_size,
+            reverse=True,
+        )
+        if not videos:
+            raise RuntimeError(f"yt-dlp produced no media file for {video_id}")
+        video_path = videos[0]
+        audio_path = vdir / f"{video_id}.wav"
         metadata = _extract_metadata(info)
 
     if not audio_path.exists() or audio_path.stat().st_size < YT_MIN_FILE_SIZE:

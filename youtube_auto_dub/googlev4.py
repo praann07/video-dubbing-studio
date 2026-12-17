@@ -10,17 +10,18 @@ from bs4 import BeautifulSoup
 
 from youtube_auto_dub.models import (
     TRANSLATE_API_URL,
+    TRANSLATE_RETRIES,
+    TRANSLATE_RETRY_DELAY,
     TRANSLATE_SCRAPE_URL,
     TRANSLATE_TIMEOUT,
     TRANSLATE_TOKEN_URL,
     TRANSLATE_USER_AGENT,
 )
+from youtube_auto_dub.models import TRANSLATE_BATCH_CHUNK as BATCH_CHUNK
+from youtube_auto_dub.models import TRANSLATE_BATCH_CONCURRENCY as BATCH_CONCURRENCY
 from youtube_auto_dub.ui import console
 
-BATCH_CHUNK = 25
-BATCH_CONCURRENCY = 4
-TRANSLATE_RETRIES = 3
-TRANSLATE_RETRY_DELAY = 2.0
+_FALLBACK_BL = "boq_translate-webserver_20251215.06_p0"
 
 
 class GoogleTranslator:
@@ -40,10 +41,11 @@ class GoogleTranslator:
             if bl_match:
                 self.bl = bl_match.group(1)
             else:
-                self.bl = "boq_translate-webserver_20251215.06_p0"
+                self.bl = _FALLBACK_BL
+                console.warning("RPC token not found; using fallback (may expire)")
         except Exception as e:
             console.warning(f"Token refresh failed: {e}. Using fallback.")
-            self.bl = "boq_translate-webserver_20251215.06_p0"
+            self.bl = _FALLBACK_BL
 
     async def _parse_rpc_response(self, raw_text):
         try:
@@ -155,6 +157,7 @@ class GoogleTranslator:
                 continue
 
             # Delimiter lost in translation — fall back per text, bounded concurrency
+            console.warning("Batch delimiter lost in translation; falling back per segment")
             sem = asyncio.Semaphore(BATCH_CONCURRENCY)
 
             async def one(t: str) -> str:

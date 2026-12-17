@@ -46,6 +46,7 @@ sudo apt install ffmpeg
 git clone https://github.com/heyncth/youtube-auto-dub.git
 cd youtube-auto-dub
 pip install .
+pip install ".[ambient]"  # optional: background-music mixing (librosa)
 ```
 
 For GPU:
@@ -108,9 +109,10 @@ All defaults are centralized in `youtube_auto_dub/models.py` and can be overridd
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `YAD_CACHE_DIR` | `./.cache` | Download cache + pipeline caches |
-| `YAD_TEMP_DIR` | `./temp` | Intermediates (cleaned by pattern each run) |
+| `YAD_TEMP_DIR` | `./temp` | Intermediates (swept after a successful run) |
 | `YAD_OUTPUT_DIR` | `./output` | Final videos |
-| `YAD_SAMPLE_RATE` | `24000` | TTS / export sample rate |
+| `YAD_SAMPLE_RATE` | `24000` | TTS sample rate |
+| `YAD_EXPORT_SR` | `16000` | Source audio export rate (Whisper-native) |
 | `YAD_AMBIENT_GAIN` | `0.15` | Background music volume |
 
 Voices are mapped in `youtube_auto_dub/language_map.json`. Edit to add languages or change voices:
@@ -181,6 +183,8 @@ tests/
 └── test_voice.py     # Voice lookup tests
 .github/workflows/
 └── ci.yml            # Ruff lint + pytest
+scripts/
+└── generate_lang_map.py  # Dev tool: rebuilds language_map.json from Edge voice list
 ```
 
 ---

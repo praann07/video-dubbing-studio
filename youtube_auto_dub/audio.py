@@ -47,6 +47,33 @@ log = logging.getLogger(__name__)
 SR = SR_TTS
 
 
+# ── Media probing ─────────────────────────────────────────────────────
+
+
+def probe_duration(path: Path) -> float:
+    """Actual media duration via ffprobe; 0.0 when unknown (yt-dlp can omit it)."""
+    if not path.exists():
+        return 0.0
+    res = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        return float(res.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
 # ── Audio chunking ──────────────────────────────────────────────────────
 
 
@@ -270,16 +297,23 @@ def align_segments(
 # ── Loudness matching ───────────────────────────────────────────────────
 
 
-def _loudness(path: Path) -> float:
+def _loudnorm_json(path: Path) -> dict:
     res = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
         capture_output=True,
         text=True,
     )
     m = re.search(r'\{[^}]+"input_i"[^}]+\}', res.stderr, re.DOTALL)
-    if m:
-        return float(json.loads(m.group())["input_i"])
-    return -24.0
+    if not m:
+        return {}
+    try:
+        return json.loads(m.group())
+    except (ValueError, TypeError):
+        return {}
+
+
+def _loudness(path: Path) -> float:
+    return float(_loudnorm_json(path).get("input_i", -24.0))
 
 
 def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path]:
@@ -318,6 +352,15 @@ def finalize_audio(
     if match_loudness:
         target = max(_loudness(original), AUDIO_LOUDNESS_CEIL)
         tmp = output.with_name(output.name + ".loud.wav")
+        af = f"loudnorm=I={target:.1f}:{AUDIO_LOUDNESS_TARGET}"
+        measured = _loudnorm_json(work)
+        if measured:
+            # Two-pass: feed measured values back so the normalizer doesn't re-guess
+            af += (
+                f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
+                f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
+                f"offset={measured.get('target_offset', 0)}"
+            )
         subprocess.run(
             [
                 "ffmpeg",
@@ -325,7 +368,7 @@ def finalize_audio(
                 "-i",
                 str(work),
                 "-af",
-                f"loudnorm=I={target:.1f}:{AUDIO_LOUDNESS_TARGET}",
+                af,
                 "-ar",
                 str(SR),
                 "-ac",
@@ -405,4 +448,6 @@ def render_video(
     else:
         cmd.extend(["-c:a", "copy"])
     cmd.append(str(output_path))
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffmpeg render failed: {res.stderr[-500:]}")

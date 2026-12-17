@@ -12,7 +12,7 @@ _BASE = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.environ.get("YAD_CACHE_DIR", _BASE / ".cache"))
 OUTPUT_DIR = Path(os.environ.get("YAD_OUTPUT_DIR", _BASE / "output"))
 TEMP_DIR = Path(os.environ.get("YAD_TEMP_DIR", _BASE / "temp"))
-LANG_MAP_PATH = _BASE / "youtube_auto_dub" / "language_map.json"
+LANG_MAP_PATH = Path(__file__).resolve().parent / "language_map.json"
 
 for d in [CACHE_DIR, OUTPUT_DIR, TEMP_DIR]:
     d.mkdir(parents=True, exist_ok=True)
@@ -110,13 +110,17 @@ TRANSLATE_API_URL = "https://translate.google.com/_/TranslateWebserverUi/data/ba
 TRANSLATE_SCRAPE_URL = "https://translate.google.com/m"
 TRANSLATE_TOKEN_URL = "https://translate.google.com/"
 TRANSLATE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+TRANSLATE_BATCH_CHUNK = int(os.environ.get("YAD_TRANSLATE_CHUNK", "25"))
+TRANSLATE_BATCH_CONCURRENCY = int(os.environ.get("YAD_TRANSLATE_CONCURRENCY", "4"))
+TRANSLATE_RETRIES = int(os.environ.get("YAD_TRANSLATE_RETRIES", "3"))
+TRANSLATE_RETRY_DELAY = float(os.environ.get("YAD_TRANSLATE_RETRY_DELAY", "2.0"))
 
 
 # ── YouTube / yt-dlp defaults ─────────────────────────────────────────────
 
 YT_FORMAT = "bestvideo[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4]/best"
 YT_MIN_FILE_SIZE = 1024 * 100
-YT_AUDIO_EXPORT_SR = int(os.environ.get("YAD_SAMPLE_RATE", "24000"))
+YT_AUDIO_EXPORT_SR = int(os.environ.get("YAD_EXPORT_SR", "16000"))  # 16k is Whisper-native; mixing resamples up
 
 
 # ── FFmpeg defaults ───────────────────────────────────────────────────────
