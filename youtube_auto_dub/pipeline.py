@@ -92,6 +92,10 @@ async def run(args) -> None:
         project = download_project(args.url, args.browser)
         stages.append(("Download", time.perf_counter() - t0))
 
+        # Per-run temp dir: concurrent runs for different videos can't collide
+        run_tmp = TEMP_DIR / project.video_id
+        run_tmp.mkdir(parents=True, exist_ok=True)
+
         # ── 2. Transcribe ────────────────────────────────────────────
         console.info(f"Transcribing ({model_name})")
         t0 = time.perf_counter()
@@ -153,24 +157,33 @@ async def run(args) -> None:
             return out
 
         sub_out = dub_out = texts
+        sub_same = bool(lang_detected) and lang_detected == sub_lang
+        dub_same = bool(lang_detected) and lang_detected == dub_lang
+        dub_reuses_sub = args.mode == "both" and dub_lang == sub_lang
+
+        need_sub = args.mode in ("sub", "both") and not sub_same
+        need_dub = args.mode in ("dub", "both") and not dub_reuses_sub and not dub_same
+
+        if need_sub and need_dub:
+            # Two different target languages: translate both concurrently
+            sub_out, dub_out = await asyncio.gather(translate_cached(sub_lang), translate_cached(dub_lang))
+        elif need_sub:
+            sub_out = await translate_cached(sub_lang)
+        elif need_dub:
+            dub_out = await translate_cached(dub_lang)
+
         if args.mode in ("sub", "both"):
-            if lang_detected and lang_detected == sub_lang:
+            if sub_same:
                 console.step(f"Source == target ({sub_lang}), skipping")
-                sub_out = texts
-            else:
-                sub_out = await translate_cached(sub_lang)
             for i, seg in enumerate(project.segments):
                 seg.translated_text_sub = sub_out[i].strip() or seg.source_text
 
         if args.mode in ("dub", "both"):
-            if args.mode == "both" and dub_lang == sub_lang:
+            if dub_reuses_sub:
                 console.step("Reusing subtitle translation for dubbing")
                 dub_out = sub_out
-            elif lang_detected and lang_detected == dub_lang:
+            elif dub_same:
                 console.step(f"Source == target ({dub_lang}), skipping")
-                dub_out = texts
-            else:
-                dub_out = await translate_cached(dub_lang)
             for i, seg in enumerate(project.segments):
                 seg.translated_text_dub = dub_out[i].strip() or seg.source_text
 
@@ -186,7 +199,7 @@ async def run(args) -> None:
             sample = ref_txt = None
 
             if tts_engine == "qwen" and do_clone:
-                srt_path = TEMP_DIR / "ref.srt"
+                srt_path = run_tmp / "ref.srt"
                 write_srt(project.segments, srt_path)
                 entries = read_srt(str(srt_path))
                 sample = auto_clone_voice(project.audio_path, entries, project.project_dir / "clone")
@@ -213,7 +226,7 @@ async def run(args) -> None:
                 if seg.tts_audio_path.exists() and seg.tts_audio_path.stat().st_size >= VOICE_MIN_FILE_SIZE:
                     console.step(f"TTS cache hit seg {i}")
                     return
-                dest = TEMP_DIR / f"tts_{i}.wav"
+                dest = run_tmp / f"tts_{i}.wav"
                 # Bounded: unbounded parallel requests get rate-limited (edge)
                 # or thrash the GPU (qwen's blocking synth runs in a worker thread)
                 async with sem:
@@ -243,7 +256,7 @@ async def run(args) -> None:
             stages.append(("Synthesize", time.perf_counter() - t0))
 
             # ── 5. Assemble & finalise ────────────────────────────────
-            project.dub_audio_path = TEMP_DIR / "dub_final.wav"
+            project.dub_audio_path = run_tmp / "dub_final.wav"
             t0 = time.perf_counter()
 
             if use_tempo:
@@ -252,7 +265,7 @@ async def run(args) -> None:
                     if project.metadata and project.metadata.duration
                     else probe_duration(project.video_path)
                 )
-                raw_mix = TEMP_DIR / "dub_raw.wav"
+                raw_mix = run_tmp / "dub_raw.wav"
                 align_segments(build_align_info(project.segments), src_dur, raw_mix)
                 finalize_audio(
                     raw_mix,
@@ -272,7 +285,7 @@ async def run(args) -> None:
         if args.mode in ("sub", "both"):
             console.info("Writing subtitles")
             t0 = time.perf_counter()
-            project.subtitle_path = TEMP_DIR / "subtitles.srt"
+            project.subtitle_path = run_tmp / "subtitles.srt"
             write_srt(project.segments, project.subtitle_path)
             console.success("Subtitles saved")
             stages.append(("Subtitles", time.perf_counter() - t0))

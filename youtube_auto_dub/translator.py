@@ -24,6 +24,14 @@ from youtube_auto_dub.settings import TRANSLATE_BATCH_CONCURRENCY as BATCH_CONCU
 _FALLBACK_BL = "boq_translate-webserver_20251215.06_p0"
 
 
+class TranslationError(RuntimeError):
+    """Translation failed after all retry attempts."""
+
+
+class RateLimitError(TranslationError):
+    """Translate endpoint responded with HTTP 429."""
+
+
 class GoogleTranslator:
     """Google Translate client with RPC (primary) and web scrape (fallback)."""
 
@@ -78,7 +86,7 @@ class GoogleTranslator:
         )
 
         if response.status_code != 200:
-            raise Exception(f"RPC HTTP Error: {response.status_code}")
+            raise TranslationError(f"RPC HTTP Error: {response.status_code}")
 
         return await self._parse_rpc_response(response.text)
 
@@ -89,16 +97,16 @@ class GoogleTranslator:
         response = await self.client.get(self.base_url_scrape, params=params, headers=self.headers)
 
         if response.status_code == 429:
-            raise Exception("Too Many Requests (429)")
+            raise RateLimitError("Too Many Requests (429)")
         if response.status_code != 200:
-            raise Exception(f"Scrape HTTP Error: {response.text}")
+            raise TranslationError(f"Scrape HTTP Error: {response.text}")
 
         soup = BeautifulSoup(response.text, "html.parser")
         element = soup.find("div", {"class": "t0"})
         if not element:
             element = soup.find("div", {"class": "result-container"})
         if not element:
-            raise Exception("Could not find translation element in HTML.")
+            raise TranslationError("Could not find translation element in HTML.")
 
         return element.get_text(strip=True)
 
@@ -140,7 +148,7 @@ class GoogleTranslator:
             return out
 
         console.error(f"All translation methods failed: {'; '.join(errors)}")
-        raise RuntimeError(f"Translation failed for target {target} ({'; '.join(errors)})")
+        raise TranslationError(f"Translation failed for target {target} ({'; '.join(errors)})")
 
     async def translate_batch(self, texts: List[str], target: str, source: str = "auto") -> List[str]:
         """Translate texts in small chunks (large GET queries get HTTP 400)."""
@@ -170,3 +178,9 @@ class GoogleTranslator:
 
     async def close(self):
         await self.client.aclose()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.close()

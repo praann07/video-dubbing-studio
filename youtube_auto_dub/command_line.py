@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import shutil
 
 from youtube_auto_dub import __version__
 from youtube_auto_dub.console_ui import console
@@ -82,13 +83,23 @@ def _clean_temp() -> None:
     if not TEMP_DIR.exists():
         return
     for pattern in _TEMP_PATTERNS:
-        for path in TEMP_DIR.glob(pattern):
-            path.unlink(missing_ok=True)
+        for path in TEMP_DIR.rglob(pattern):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+
+
+def _check_ffmpeg() -> None:
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
+        console.print(f"\n[red]Error: required tool(s) not found in PATH: {', '.join(missing)}[/red]")
+        raise SystemExit(1)
 
 
 def main():
     p = _parser()
     args = p.parse_args()
+
+    _check_ffmpeg()
 
     try:
         asyncio.run(run(args))

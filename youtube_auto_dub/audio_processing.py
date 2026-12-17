@@ -246,12 +246,15 @@ def align_segments(
 
     valid = sorted([s for s in seg_info if s.get("wav_path") and s["wav_path"].exists()], key=lambda s: s["start"])
 
+    prev_end = 0
     for i, s in enumerate(valid):
         raw = _load_raw(s["wav_path"], sr)
         actual = len(raw) / sr
         if actual <= 0:
             continue
         start_samp = int(s["start"] * sr)
+        if start_samp < prev_end:
+            log.warning("Overlapping segment at %.2fs (previous ended %.2fs); clips will add", s["start"], prev_end / sr)
         is_last = i + 1 >= len(valid)
         budget = max(
             (valid[i + 1]["start"] - s["start"] - gap_ms / 1000) if not is_last else (source_duration - s["start"]),
@@ -284,6 +287,7 @@ def align_segments(
         seg_len = end - start_samp
         if seg_len > 0:
             timeline[start_samp:end] += audio[:seg_len]
+            prev_end = max(prev_end, end)
 
     orig = int(source_duration * sr)
     nz = np.nonzero(timeline)[0]

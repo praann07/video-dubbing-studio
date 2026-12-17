@@ -9,9 +9,9 @@ from typing import Any, Dict, List, Optional, Tuple
 # ── Environment-backed paths ──────────────────────────────────────────────
 
 _BASE = Path(__file__).resolve().parent.parent
-CACHE_DIR = Path(os.environ.get("YAD_CACHE_DIR", _BASE / ".cache"))
-OUTPUT_DIR = Path(os.environ.get("YAD_OUTPUT_DIR", _BASE / "output"))
-TEMP_DIR = Path(os.environ.get("YAD_TEMP_DIR", _BASE / "temp"))
+CACHE_DIR = Path(os.environ.get("YAD_CACHE_DIR", _BASE / ".cache")).resolve()
+OUTPUT_DIR = Path(os.environ.get("YAD_OUTPUT_DIR", _BASE / "output")).resolve()
+TEMP_DIR = Path(os.environ.get("YAD_TEMP_DIR", _BASE / "temp")).resolve()
 LANG_MAP_PATH = Path(__file__).resolve().parent / "language_map.json"
 
 for d in [CACHE_DIR, OUTPUT_DIR, TEMP_DIR]:

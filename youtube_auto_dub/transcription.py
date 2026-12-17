@@ -8,7 +8,6 @@ import torch
 
 from youtube_auto_dub.settings import (
     SR_WHISPER,
-    VAD_GUARD_SECONDS,
     VAD_MIN_SILENCE_MS,
     VAD_SPEECH_PAD_MS,
     VAD_THRESHOLD,
@@ -57,6 +56,74 @@ def _scrub(text: str) -> str:
 _MODEL_CACHE = {}
 
 
+def _load_model(model_name: str, device: str):
+    from faster_whisper import WhisperModel
+
+    ct = pick_whisper_compute_type(device)
+    key = f"{model_name}|{device}|{ct}"
+    if key not in _MODEL_CACHE:
+        try:
+            _MODEL_CACHE[key] = WhisperModel(model_name, device=device, compute_type=ct)
+        except ValueError:
+            ct = "int8" if device == "cpu" else "int8_float16"
+            key = f"{model_name}|{device}|{ct}"
+            if key not in _MODEL_CACHE:
+                _MODEL_CACHE[key] = WhisperModel(model_name, device=device, compute_type=ct)
+    return _MODEL_CACHE[key]
+
+
+def _ensure_16k(audio: Path) -> Path:
+    if audio.suffix == ".wav" and _is_16k_mono(audio):
+        return audio
+    wav = audio.with_name(audio.stem + "_16k.wav")
+    if not wav.exists():
+        import subprocess
+
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER), "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
+            check=True,
+            capture_output=True,
+        )
+    return wav
+
+
+def _vad_clip_times(model, samples, use_vad: bool) -> list:
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    sr = model.feature_extractor.sampling_rate
+    total = samples.shape[0]
+    if not use_vad:
+        return [{"start": 0, "end": total / sr}]
+    clips = get_speech_timestamps(
+        samples,
+        VadOptions(
+            max_speech_duration_s=model.feature_extractor.chunk_length,
+            min_silence_duration_ms=VAD_MIN_SILENCE_MS,
+            speech_pad_ms=VAD_SPEECH_PAD_MS,
+            threshold=VAD_THRESHOLD,
+        ),
+    )
+    if not clips:
+        return [{"start": 0, "end": total / sr}]
+    return [{"start": c["start"] / sr, "end": c["end"] / sr} for c in clips]
+
+
+def _segments_from_stream(segs_gen) -> list:
+    raw = []
+    for seg in segs_gen:
+        # Confidence gates: throw out music-only / hallucinated segments
+        if getattr(seg, "no_speech_prob", 0.0) > WHISPER_NO_SPEECH_THRESHOLD:
+            continue
+        lp = getattr(seg, "avg_logprob", None)
+        if lp is not None and lp < WHISPER_LOG_PROB_THRESHOLD:
+            continue
+        d = {"start": seg.start, "end": seg.end, "text": _scrub(seg.text.strip())}
+        if seg.words:
+            d["words"] = [{"word": w.word, "start": w.start, "end": w.end} for w in seg.words]
+        raw.append(d)
+    return raw
+
+
 def transcribe(
     audio: Path,
     model_name: str = WHISPER_DEFAULT_MODEL,
@@ -72,63 +139,14 @@ def transcribe(
     if batch is None:
         batch = WHISPER_BATCH
 
-    from faster_whisper import BatchedInferencePipeline, WhisperModel
-
-    ct = pick_whisper_compute_type(device)
-    key = f"{model_name}|{device}|{ct}"
-
-    if key not in _MODEL_CACHE:
-        try:
-            _MODEL_CACHE[key] = WhisperModel(model_name, device=device, compute_type=ct)
-        except ValueError:
-            ct = "int8" if device == "cpu" else "int8_float16"
-            key = f"{model_name}|{device}|{ct}"
-            if key not in _MODEL_CACHE:
-                _MODEL_CACHE[key] = WhisperModel(model_name, device=device, compute_type=ct)
-    model = _MODEL_CACHE[key]
-
-    # Normalise to 16kHz mono WAV
-    wav = audio
-    if not (audio.suffix == ".wav" and _is_16k_mono(audio)):
-        wav = audio.with_name(audio.stem + "_16k.wav")
-        if not wav.exists():
-            import subprocess
-
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", str(SR_WHISPER), "-sample_fmt", "s16", "-c:a", "pcm_s16le", str(wav)],
-                check=True,
-                capture_output=True,
-            )
-
-    # VAD
+    from faster_whisper import BatchedInferencePipeline
     from faster_whisper.audio import decode_audio
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
 
+    model = _load_model(model_name, device)
+    wav = _ensure_16k(audio)
     sr = model.feature_extractor.sampling_rate
     samples = decode_audio(str(wav), sampling_rate=sr)
-    total_samples = samples.shape[0]
-
-    if use_vad:
-        clips = get_speech_timestamps(
-            samples,
-            VadOptions(
-                max_speech_duration_s=model.feature_extractor.chunk_length,
-                min_silence_duration_ms=VAD_MIN_SILENCE_MS,
-                speech_pad_ms=VAD_SPEECH_PAD_MS,
-                threshold=VAD_THRESHOLD,
-            ),
-        )
-        guard = int(VAD_GUARD_SECONDS * sr)
-        if clips:
-            if clips[0]["start"] > guard:
-                clips.insert(0, {"start": 0, "end": clips[0]["start"]})
-            if total_samples - clips[-1]["end"] > guard:
-                clips.append({"start": clips[-1]["end"], "end": total_samples})
-        else:
-            clips = [{"start": 0, "end": total_samples}]
-        clip_sec = [{"start": c["start"] / sr, "end": c["end"] / sr} for c in clips]
-    else:
-        clip_sec = [{"start": 0, "end": total_samples / sr}]
+    clip_sec = _vad_clip_times(model, samples, use_vad)
 
     pipe = BatchedInferencePipeline(model=model)
     kw = dict(
@@ -149,18 +167,7 @@ def transcribe(
     segs_gen, info = pipe.transcribe(samples, **kw)
     detected = info.language or None
 
-    raw = []
-    for seg in segs_gen:
-        # Confidence gates: throw out music-only / hallucinated segments
-        if getattr(seg, "no_speech_prob", 0.0) > WHISPER_NO_SPEECH_THRESHOLD:
-            continue
-        lp = getattr(seg, "avg_logprob", None)
-        if lp is not None and lp < WHISPER_LOG_PROB_THRESHOLD:
-            continue
-        d = {"start": seg.start, "end": seg.end, "text": _scrub(seg.text.strip())}
-        if seg.words:
-            d["words"] = [{"word": w.word, "start": w.start, "end": w.end} for w in seg.words]
-        raw.append(d)
+    raw = _segments_from_stream(segs_gen)
 
     del pipe
     if device == "cuda":

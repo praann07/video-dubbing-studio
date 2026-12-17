@@ -103,6 +103,19 @@ async def test_batch_is_chunked_for_get_fallback():
 
 
 @pytest.mark.asyncio
+async def test_translator_async_context_manager():
+    async with GoogleTranslator() as translator:
+        assert isinstance(translator, GoogleTranslator)
+
+
+def test_typed_errors_subclass_runtime_error():
+    from youtube_auto_dub.translator import RateLimitError, TranslationError
+
+    assert issubclass(TranslationError, RuntimeError)
+    assert issubclass(RateLimitError, TranslationError)
+
+
+@pytest.mark.asyncio
 async def test_translate_retries_transient_errors(monkeypatch):
     """Transient failures are retried before falling through to the next method."""
     monkeypatch.setattr("youtube_auto_dub.translator.TRANSLATE_RETRY_DELAY", 0)
