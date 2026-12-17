@@ -1,8 +1,24 @@
 """Rich console wrapper for consistent CLI output."""
 
+import sys
+
 from rich.align import Align
 from rich.console import Console
 from rich.theme import Theme
+
+
+def _enable_utf8_streams() -> None:
+    """Windows pipes default to cp1252 and choke on box-drawing/translated text."""
+    for stream in (sys.stdout, sys.stderr):
+        enc = getattr(stream, "encoding", None) or ""
+        if enc.lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+_enable_utf8_streams()
 
 custom_theme = Theme(
     {

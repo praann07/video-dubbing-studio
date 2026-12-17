@@ -74,7 +74,7 @@ class GoogleTranslator:
             await self._refresh_rpc_token()
 
         rpc_arg = json.dumps([[text, source, target, True, [1]]], ensure_ascii=False)
-        f_req = json.dumps([["MkEWBc", rpc_arg, None, "generic"]])
+        f_req = json.dumps([[["MkEWBc", rpc_arg, None, "generic"]]])
 
         params = {"rpcids": "MkEWBc", "bl": self.bl, "hl": "en", "rt": "c"}
 

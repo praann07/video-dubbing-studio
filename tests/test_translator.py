@@ -103,6 +103,29 @@ async def test_batch_is_chunked_for_get_fallback():
 
 
 @pytest.mark.asyncio
+async def test_rpc_f_req_uses_batched_envelope():
+    """Google's batchexecute expects f.req = [[["MkEWBc", arg, null, "generic"]]].
+
+    A single-level nesting gets HTTP 400 (caught during live end-to-end testing).
+    """
+    translator = GoogleTranslator()
+    captured = {}
+
+    class _Cap:
+        async def post(self, *a, **kw):
+            captured["data"] = kw.get("data")
+            raise RuntimeError("stop after capture")
+
+    translator.client = _Cap()
+    translator.bl = "test-token"
+    with pytest.raises(Exception):
+        await translator._translate_rpc("hi", "en", "de")
+
+    f_req = json.loads(captured["data"]["f.req"])
+    assert f_req[0][0][0] == "MkEWBc"
+
+
+@pytest.mark.asyncio
 async def test_translator_async_context_manager():
     async with GoogleTranslator() as translator:
         assert isinstance(translator, GoogleTranslator)
