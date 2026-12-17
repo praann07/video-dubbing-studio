@@ -67,8 +67,10 @@ async def test_rpc_response_is_parsed_text_not_coroutine():
 
 
 @pytest.mark.asyncio
-async def test_translate_raises_when_all_methods_fail():
+async def test_translate_raises_when_all_methods_fail(monkeypatch):
     """Returning input here would render an untranslated video as success."""
+    monkeypatch.setattr("youtube_auto_dub.googlev4.TRANSLATE_RETRIES", 1)
+    monkeypatch.setattr("youtube_auto_dub.googlev4.TRANSLATE_RETRY_DELAY", 0)
     translator = GoogleTranslator()
 
     async def boom(*args, **kwargs):
@@ -97,4 +99,24 @@ async def test_batch_is_chunked_for_get_fallback():
     out = await translator.translate_batch(texts, target="vi")
     assert out == ["x"] * len(texts)
     assert max(sizes) <= BATCH_CHUNK
+    await translator.close()
+
+
+@pytest.mark.asyncio
+async def test_translate_retries_transient_errors(monkeypatch):
+    """Transient failures are retried before falling through to the next method."""
+    monkeypatch.setattr("youtube_auto_dub.googlev4.TRANSLATE_RETRY_DELAY", 0)
+    translator = GoogleTranslator()
+    calls = {"n": 0}
+
+    async def flaky(text, source, target):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("429")
+        return "ok"
+
+    translator._translate_rpc = flaky
+    result = await translator.translate("hello", source="en", target="vi")
+    assert result == "ok"
+    assert calls["n"] == 3
     await translator.close()

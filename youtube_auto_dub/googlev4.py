@@ -19,6 +19,8 @@ from youtube_auto_dub.ui import console
 
 BATCH_CHUNK = 25
 BATCH_CONCURRENCY = 4
+TRANSLATE_RETRIES = 3
+TRANSLATE_RETRY_DELAY = 2.0
 
 
 class GoogleTranslator:
@@ -113,17 +115,27 @@ class GoogleTranslator:
 
         errors = []
 
+        # Bounded retry: Google's endpoints 429 spuriously under batch load
+        async def _attempt(name, fn, *args):
+            last = None
+            for i in range(TRANSLATE_RETRIES):
+                try:
+                    return await fn(*args)
+                except Exception as e:
+                    last = e
+                    if i < TRANSLATE_RETRIES - 1:
+                        await asyncio.sleep(TRANSLATE_RETRY_DELAY * (i + 1))
+            errors.append(f"{name}: {last}")
+
         # Try RPC API first
-        try:
-            return await self._translate_rpc(text, source, target)
-        except Exception as e:
-            errors.append(f"rpc: {e}")
+        out = await _attempt("rpc", self._translate_rpc, text, source, target)
+        if out is not None:
+            return out
 
         # Try scrape fallback
-        try:
-            return await self._translate_scrape(text, source, target)
-        except Exception as e:
-            errors.append(f"scrape: {e}")
+        out = await _attempt("scrape", self._translate_scrape, text, source, target)
+        if out is not None:
+            return out
 
         console.error(f"All translation methods failed: {'; '.join(errors)}")
         raise RuntimeError(f"Translation failed for target {target} ({'; '.join(errors)})")

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 
 import torch
@@ -76,13 +77,17 @@ async def run(args) -> None:
     console.print(t)
     console.print()
 
+    stages = []
     with console.status("Processing..."):
         # ── 1. Download ──────────────────────────────────────────────
         console.info("Downloading media")
+        t0 = time.perf_counter()
         project = download_project(args.url, args.browser)
+        stages.append(("Download", time.perf_counter() - t0))
 
         # ── 2. Transcribe ────────────────────────────────────────────
         console.info(f"Transcribing ({model_name})")
+        t0 = time.perf_counter()
 
         seg_cache_key = f"segments_{model_name}"
         cached = project.load_cache(seg_cache_key)
@@ -116,9 +121,11 @@ async def run(args) -> None:
             project.save_cache(seg_cache_key, cache_data)
 
         texts = [seg.source_text for seg in project.segments]
+        stages.append(("Transcribe", time.perf_counter() - t0))
 
         # ── 3. Translate ─────────────────────────────────────────────
         console.info("Translating")
+        t0 = time.perf_counter()
 
         async def translate_cached(target: str) -> list:
             """Reuse cached output: reruns must not re-translate the video."""
@@ -159,10 +166,12 @@ async def run(args) -> None:
                 seg.translated_text_dub = dub_out[i].strip() or seg.source_text
 
         console.success("Translation done")
+        stages.append(("Translate", time.perf_counter() - t0))
 
         # ── 4. Speech synthesis ───────────────────────────────────────
         if args.mode in ("dub", "both"):
             console.info(f"Synthesizing ({tts_engine})")
+            t0 = time.perf_counter()
 
             # Resolve voice source
             sample = ref_txt = None
@@ -208,9 +217,11 @@ async def run(args) -> None:
                     tasks.append(run_edge(seg.translated_text_dub, seg.tts_audio_path))
 
             await asyncio.gather(*tasks)
+            stages.append(("Synthesize", time.perf_counter() - t0))
 
             # ── 5. Assemble & finalise ────────────────────────────────
             project.dub_audio_path = TEMP_DIR / "dub_final.wav"
+            t0 = time.perf_counter()
 
             if use_tempo:
                 src_dur = float(project.metadata.duration) if project.metadata else 0.0
@@ -228,16 +239,20 @@ async def run(args) -> None:
                 overlay_dub(project.audio_path, project.segments, project.dub_audio_path)
 
             console.success("Dubbing complete")
+            stages.append(("Assemble", time.perf_counter() - t0))
 
         # ── 6. Subtitles ──────────────────────────────────────────────
         if args.mode in ("sub", "both"):
             console.info("Writing subtitles")
+            t0 = time.perf_counter()
             project.subtitle_path = TEMP_DIR / "subtitles.srt"
             write_srt(project.segments, project.subtitle_path)
             console.success("Subtitles saved")
+            stages.append(("Subtitles", time.perf_counter() - t0))
 
         # ── 7. Render ─────────────────────────────────────────────────
         console.info("Rendering video")
+        t0 = time.perf_counter()
         info = f"L-{base_lang}"
         if args.lang_sub:
             info += f"_S-{sub_lang}"
@@ -252,6 +267,13 @@ async def run(args) -> None:
             output_path=out,
         )
         console.success("Video rendered")
+        stages.append(("Render", time.perf_counter() - t0))
 
     console.print()
+    if stages:
+        t = Table(show_header=False, box=None, padding=(0, 2))
+        for name, dt in stages:
+            t.add_row(name, f"[#e5e7eb]{dt:.1f}s[/#e5e7eb]")
+        t.add_row("[bold]TOTAL[/bold]", f"[bold #38bdf8]{sum(d for _, d in stages):.1f}s[/bold #38bdf8]")
+        console.print(t)
     console.print(f"[bold #38bdf8]Output: {out.resolve()}[/bold #38bdf8]")
