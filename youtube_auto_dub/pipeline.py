@@ -603,6 +603,37 @@ async def run(args) -> None:
                     out = synced
                     console.success("Lip-sync rendered")
             console.success("Video rendered")
+            # Persist editable segment state & final media in project cache so dashboard Compare/Editor survive temp cleanup
+            if project.dub_audio_path and project.dub_audio_path.exists():
+                shutil.copy2(project.dub_audio_path, project.project_dir / "dub_final.wav")
+            if project.subtitle_path and project.subtitle_path.exists():
+                shutil.copy2(project.subtitle_path, project.project_dir / "subtitles.srt")
+            project.save_cache(
+                "studio_segments",
+                {
+                    "mode": args.mode,
+                    "sub_lang": sub_lang,
+                    "dub_lang": dub_lang,
+                    "gender": args.gender,
+                    "tts_engine": tts_engine,
+                    "preserve_bg": keep_bg,
+                    "use_tempo": use_tempo,
+                    "output_name": out.name,
+                    "segments": [
+                        {
+                            "index": i,
+                            "start": round(seg.start, 3),
+                            "end": round(seg.end, 3),
+                            "speaker": seg.speaker,
+                            "source_text": seg.source_text,
+                            "translated_text_sub": seg.translated_text_sub,
+                            "translated_text_dub": seg.translated_text_dub,
+                            "tts_audio_path": str(seg.tts_audio_path) if seg.tts_audio_path else None,
+                        }
+                        for i, seg in enumerate(project.segments)
+                    ],
+                },
+            )
             dt = time.perf_counter() - t0
             stages.append(("Render", dt))
             events.emit("render", "done", detail=str(out.name), output=str(out.resolve()))

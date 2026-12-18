@@ -17,6 +17,19 @@ _LIP_SYNC_COMMANDS = (
 )
 
 
+def lip_sync_status() -> dict:
+    """Report whether an OSS lip-sync CLI or isolated worker is ready."""
+    for binary, _ in _LIP_SYNC_COMMANDS:
+        exe = shutil.which(binary)
+        if exe:
+            return {"available": True, "engine": binary, "detail": f"PATH CLI ({exe})"}
+    return {
+        "available": False,
+        "engine": None,
+        "detail": "Not installed (run: python scripts/setup_lipsync.py)",
+    }
+
+
 def try_lip_sync(video_path: Path, audio_path: Path, output_path: Path) -> Optional[Path]:
     """Run an installed lip-sync CLI. Returns the output path, or None to keep the original picture."""
     for binary, argv in _LIP_SYNC_COMMANDS:
