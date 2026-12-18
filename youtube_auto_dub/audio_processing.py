@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -357,8 +358,40 @@ def _loudness(path: Path) -> float:
     return float(_loudnorm_json(path).get("input_i", -24.0))
 
 
-def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path]:
-    out.parent.mkdir(parents=True, exist_ok=True)
+def _run_demucs(audio_path: Path, out: Path) -> Optional[Path]:
+    """Facebook Demucs two-stem split. Cached next to the source WAV when it works."""
+    try:
+        import demucs  # noqa: F401
+    except ImportError:
+        return None
+    work = out.parent / "demucs_work"
+    work.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "demucs",
+            "--two-stems=vocals",
+            "-n",
+            "htdemucs",
+            "-o",
+            str(work),
+            str(audio_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        log.warning("demucs failed: %s", (res.stderr or res.stdout)[-400:])
+        return None
+    matches = list(work.rglob("no_vocals.wav"))
+    if not matches:
+        return None
+    shutil.copy2(matches[0], out)
+    return out
+
+
+def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Optional[Path]:
     try:
         import librosa
 
@@ -369,8 +402,23 @@ def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path
         sf.write(out, bg, sr)
         return out
     except Exception as exc:
-        log.warning("Background isolation failed: %s", exc)
+        log.warning("HPSS isolation failed: %s", exc)
         return None
+
+
+def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path]:
+    """Prefer Demucs accompaniment; fall back to librosa HPSS."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cached = audio_path.with_name(f"{audio_path.stem}_no_vocals.wav")
+    if cached.exists() and cached.stat().st_size > 1024:
+        shutil.copy2(cached, out)
+        console.step("Using cached Demucs accompaniment")
+        return out
+    if _run_demucs(audio_path, cached):
+        shutil.copy2(cached, out)
+        console.step("Separated accompaniment with Demucs")
+        return out
+    return _isolate_hpss(audio_path, out, sr)
 
 
 def finalize_audio(

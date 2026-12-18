@@ -4,6 +4,8 @@
 import argparse
 import asyncio
 import shutil
+import threading
+import time
 
 from youtube_auto_dub import __version__
 from youtube_auto_dub.console_ui import console
@@ -40,7 +42,13 @@ def _parser() -> argparse.ArgumentParser:
         "--model",
         "--whisper",
         dest="whisper_model",
-        help="Whisper model size: tiny, base, small, medium, large (default: base)",
+        help="Whisper model size: tiny, base, small, medium, large (default: base; studio uses small/medium)",
+    )
+    mdl.add_argument(
+        "--quality",
+        choices=["fast", "studio"],
+        default="fast",
+        help="fast = current defaults. studio = timing-fit + background stems + speaker clones",
     )
     mdl.add_argument("-b", "--browser", help="Browser for cookie auth: chrome, edge, firefox")
 
@@ -59,6 +67,11 @@ def _parser() -> argparse.ArgumentParser:
     proc.add_argument("--no-diarize", action="store_true", help="Disable speaker diarization (all segments → one voice)")
     proc.add_argument("--speakers", dest="n_speakers", type=int, default=None, help="Force exact speaker count for diarization")
     proc.add_argument("--bg-music", action="store_true", dest="preserve_bg", help="Mix original background audio into dub")
+    proc.add_argument(
+        "--lip-sync",
+        action="store_true",
+        help="Run musetalk or wav2lip if installed; otherwise keep the original picture",
+    )
     proc.add_argument("-o", "--output-dir", help="Output directory (default: ./output)")
 
     # ── Dashboard ─────────────────────────────────────────────────────
@@ -112,10 +125,16 @@ def main():
         start_server(open_browser=True)
         return
 
-    # Demo mode: run pipeline then open dashboard on Live Run screen
+    # Demo mode: start the dashboard first so the Live Run screen can tail
+    # events while the pipeline runs, then run the pipeline for the given URL.
     if getattr(args, "demo", None):
         args.url = args.demo
-        args.dashboard = False
+        try:
+            from dashboard.server import start_server
+
+            threading.Thread(target=start_server, kwargs={"open_browser": True}, daemon=True).start()
+        except ImportError:
+            console.warning("Dashboard not available — run: pip install '.[dashboard]'")
 
     _check_ffmpeg()
 
@@ -129,9 +148,11 @@ def main():
     else:
         _clean_temp()
 
+    # Keep the process alive in demo mode so the dashboard stays up after the run
     if getattr(args, "demo", None):
         try:
-            from dashboard.server import start_server
-            start_server(open_browser=True)
-        except ImportError:
-            console.warning("Dashboard not available — run: pip install '.[dashboard]'")
+            console.print("[#6b7280]Dashboard running — press Ctrl+C to stop.[/#6b7280]")
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass

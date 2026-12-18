@@ -8,3 +8,4 @@ output/
 .commandcode/
 dashboard/frontend/node_modules/
 dashboard/frontend/dist/
+.vscode/

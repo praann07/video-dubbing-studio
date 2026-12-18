@@ -31,6 +31,8 @@ from youtube_auto_dub.settings import (
     TTS_CONCURRENCY,
     VOICE_MIN_FILE_SIZE,
     WHISPER_DEFAULT_MODEL,
+    WHISPER_STUDIO_MODEL_CPU,
+    WHISPER_STUDIO_MODEL_CUDA,
     SubtitleSegment,
 )
 from youtube_auto_dub.speech_synthesis import (
@@ -48,6 +50,113 @@ from youtube_auto_dub.translator import GoogleTranslator
 log = logging.getLogger(__name__)
 
 
+def _translation_plan(mode: str, lang_detected, sub_lang: str, dub_lang: str) -> dict:
+    """Decide which translations are needed and which can be reused.
+
+    Pure logic (no I/O) so the sub/dub reuse rules are unit-testable:
+    - source == target for a track → skip that track (text passes through)
+    - mode == both and sub_lang == dub_lang → dub reuses the sub translation
+    """
+    sub_same = bool(lang_detected) and lang_detected == sub_lang
+    dub_same = bool(lang_detected) and lang_detected == dub_lang
+    dub_reuses_sub = mode == "both" and dub_lang == sub_lang
+    need_sub = mode in ("sub", "both") and not sub_same
+    need_dub = mode in ("dub", "both") and not dub_reuses_sub and not dub_same
+    return {
+        "sub_same": sub_same,
+        "dub_same": dub_same,
+        "dub_reuses_sub": dub_reuses_sub,
+        "need_sub": need_sub,
+        "need_dub": need_dub,
+    }
+
+
+def _translation_cache_key(model_name: str, lang_detected, texts: list, target: str) -> str:
+    """Stable cache key for a translation: model + detected lang + source hash + target."""
+    src_hash = hashlib.sha256("|".join(texts).encode("utf-8")).hexdigest()[:8]
+    return f"trans_{model_name}_{lang_detected}_{src_hash}_{target}"
+
+
+async def _transcribe_cached(project, model_name: str, device: str, source_lang, use_vad: bool):
+    """Return (segments, lang_detected), reusing the transcription cache when present."""
+    seg_cache_key = f"segments_{model_name}"
+    cached = project.load_cache(seg_cache_key)
+    if cached:
+        console.step("Using cached transcription")
+        project.segments = [
+            SubtitleSegment(start=s["start"], end=s["end"], source_text=s["source_text"], index=i) for i, s in enumerate(cached)
+        ]
+        return project.segments, cached[0].get("lang")
+
+    hint = build_hint(project.metadata)
+    if hint:
+        console.step("Prompting with video metadata")
+
+    raw, lang_detected = transcribe(
+        project.audio_path,
+        model_name=model_name,
+        device=device,
+        language=source_lang,
+        hint=hint,
+        use_vad=use_vad,
+    )
+    console.success(f"Detected: {lang_detected}")
+
+    console.info("Grouping segments")
+    project.segments = group_segments(raw)
+
+    cache_data = [
+        {"index": i, "start": s.start, "end": s.end, "source_text": s.source_text, "lang": lang_detected}
+        for i, s in enumerate(project.segments)
+    ]
+    project.save_cache(seg_cache_key, cache_data)
+    return project.segments, lang_detected
+
+
+async def _translate_cached(project, texts: list, model_name: str, lang_detected, source_lang, target: str) -> list:
+    """Translate `texts` to `target`, reusing the cache when present (reruns skip this)."""
+    key = _translation_cache_key(model_name, lang_detected, texts, target)
+    hit = project.load_cache(key)
+    if isinstance(hit, list) and len(hit) == len(texts):
+        console.step(f"Using cached translation -> {target.upper()}")
+        return hit
+    console.step(f"Translating {len(texts)} segs -> {target.upper()}")
+    xl = GoogleTranslator()
+    try:
+        out = await xl.translate_batch(texts, source=source_lang or lang_detected or "auto", target=target)
+    finally:
+        await xl.close()
+    project.save_cache(key, out)
+    return out
+
+
+def apply_quality_preset(args, cuda: bool) -> None:
+    """Studio preset: better ASR, keep music, clone when Qwen is on. User --model wins."""
+    if getattr(args, "quality", "fast") != "studio":
+        return
+    if not getattr(args, "whisper_model", None):
+        args.whisper_model = WHISPER_STUDIO_MODEL_CUDA if cuda else WHISPER_STUDIO_MODEL_CPU
+    args.preserve_bg = True
+    if getattr(args, "tts_engine", DEFAULT_TTS_ENGINE) == "qwen":
+        args.auto_clone = True
+
+
+def _resolve_voices(no_diarize: bool, tts_engine: str, segments: list, dub_lang: str, gender: str):
+    """Return (spk_voice_map, base_voice).
+
+    - diarization on + edge → per-speaker map, base_voice None
+    - otherwise → single base_voice (edge) or None (qwen handles its own voice)
+    """
+    if not no_diarize and tts_engine != "qwen":
+        from youtube_auto_dub.speakers import speaker_voices as _sv
+
+        spk_voice_map = _sv(segments, dub_lang, gender)
+        console.step(f"Speaker voices: {spk_voice_map}")
+        return spk_voice_map, None
+    base_voice = pick_voice(dub_lang, gender) if tts_engine != "qwen" else None
+    return {}, base_voice
+
+
 async def run(args) -> None:
     base_lang = args.lang
     sub_lang = args.lang_sub or base_lang
@@ -61,9 +170,11 @@ async def run(args) -> None:
         out_root = OUTPUT_DIR
     out_root.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    apply_quality_preset(args, cuda=device == "cuda")
     qwen_device = "cpu" if device == "cpu" else f"{device}:0"
     source_lang = getattr(args, "lang_src", None) or None
     model_name = args.whisper_model or WHISPER_DEFAULT_MODEL
+    quality = getattr(args, "quality", "fast")
 
     tts_engine = getattr(args, "tts_engine", DEFAULT_TTS_ENGINE)
     use_tempo = not getattr(args, "no_tempo", False)
@@ -86,6 +197,7 @@ async def run(args) -> None:
         t.add_row("Dub", f"[#e5e7eb]{dub_lang.upper()}[/#e5e7eb]")
         t.add_row("Gender", f"[#e5e7eb]{args.gender.title()}[/#e5e7eb]")
     t.add_row("ASR", f"[#e5e7eb]{model_name.upper()} ({device.upper()})[/#e5e7eb]")
+    t.add_row("Quality", f"[#e5e7eb]{quality.upper()}[/#e5e7eb]")
     t.add_row("TTS", f"[#e5e7eb]{tts_engine.upper()}[/#e5e7eb]")
     if persona:
         t.add_row("Persona", f"[#e5e7eb]{persona}[/#e5e7eb]")
@@ -107,11 +219,9 @@ async def run(args) -> None:
         project = download_project(args.url, args.browser)
         run_ts = int(time.time())
         events.init(project.video_id, run_ts)
-        # Re-emit download done now that the sink is open
-        events.emit("download", "done", detail=project.video_id)
         dt = time.perf_counter() - t0
         stages.append(("Download", dt))
-        events.emit("download", "done", detail=f"{dt:.1f}s")
+        events.emit("download", "done", detail=f"{dt:.1f}s", video_id=project.video_id)
 
         # Per-run temp dir: concurrent runs for different videos can't collide
         run_tmp = TEMP_DIR / project.video_id
@@ -122,37 +232,9 @@ async def run(args) -> None:
         t0 = time.perf_counter()
         events.emit("transcribe", "start", detail=model_name)
 
-        seg_cache_key = f"segments_{model_name}"
-        cached = project.load_cache(seg_cache_key)
-        if cached:
-            console.step("Using cached transcription")
-            project.segments = [
-                SubtitleSegment(start=s["start"], end=s["end"], source_text=s["source_text"], index=i) for i, s in enumerate(cached)
-            ]
-            lang_detected = cached[0].get("lang")
-        else:
-            hint = build_hint(project.metadata)
-            if hint:
-                console.step("Prompting with video metadata")
-
-            raw, lang_detected = transcribe(
-                project.audio_path,
-                model_name=model_name,
-                device=device,
-                language=source_lang,
-                hint=hint,
-                use_vad=not getattr(args, "no_vad", False),
-            )
-            console.success(f"Detected: {lang_detected}")
-
-            console.info("Grouping segments")
-            project.segments = group_segments(raw)
-
-            cache_data = [
-                {"index": i, "start": s.start, "end": s.end, "source_text": s.source_text, "lang": lang_detected}
-                for i, s in enumerate(project.segments)
-            ]
-            project.save_cache(seg_cache_key, cache_data)
+        _, lang_detected = await _transcribe_cached(
+            project, model_name, device, source_lang, use_vad=not getattr(args, "no_vad", False)
+        )
 
         texts = [seg.source_text for seg in project.segments]
         dt = time.perf_counter() - t0
@@ -168,7 +250,7 @@ async def run(args) -> None:
             try:
                 from youtube_auto_dub.speakers import diarize
                 diarize(project.segments, project.audio_path, n_speakers=n_speakers)
-                n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None})
+                n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None}) or 1
                 console.success(f"Detected {n_detected_speakers} speaker(s)")
                 events.emit("diarize", "done", detail=f"{n_detected_speakers} speakers", n_speakers=n_detected_speakers)
             except ImportError:
@@ -184,51 +266,38 @@ async def run(args) -> None:
         events.emit("translate", "start")
 
         async def translate_cached(target: str) -> list:
-            """Reuse cached output: reruns must not re-translate the video."""
-            src_hash = hashlib.sha256("|".join(texts).encode("utf-8")).hexdigest()[:8]
-            key = f"trans_{model_name}_{lang_detected}_{src_hash}_{target}"
-            hit = project.load_cache(key)
-            if isinstance(hit, list) and len(hit) == len(texts):
-                console.step(f"Using cached translation -> {target.upper()}")
-                return hit
-            console.step(f"Translating {len(texts)} segs -> {target.upper()}")
-            xl = GoogleTranslator()
-            try:
-                out = await xl.translate_batch(texts, source=source_lang or lang_detected or "auto", target=target)
-            finally:
-                await xl.close()
-            project.save_cache(key, out)
-            return out
+            return await _translate_cached(project, texts, model_name, lang_detected, source_lang, target)
+
+        plan = _translation_plan(args.mode, lang_detected, sub_lang, dub_lang)
 
         sub_out = dub_out = texts
-        sub_same = bool(lang_detected) and lang_detected == sub_lang
-        dub_same = bool(lang_detected) and lang_detected == dub_lang
-        dub_reuses_sub = args.mode == "both" and dub_lang == sub_lang
-
-        need_sub = args.mode in ("sub", "both") and not sub_same
-        need_dub = args.mode in ("dub", "both") and not dub_reuses_sub and not dub_same
-
-        if need_sub and need_dub:
+        if plan["need_sub"] and plan["need_dub"]:
             sub_out, dub_out = await asyncio.gather(translate_cached(sub_lang), translate_cached(dub_lang))
-        elif need_sub:
+        elif plan["need_sub"]:
             sub_out = await translate_cached(sub_lang)
-        elif need_dub:
+        elif plan["need_dub"]:
             dub_out = await translate_cached(dub_lang)
 
         if args.mode in ("sub", "both"):
-            if sub_same:
+            if plan["sub_same"]:
                 console.step(f"Source == target ({sub_lang}), skipping")
             for i, seg in enumerate(project.segments):
                 seg.translated_text_sub = sub_out[i].strip() or seg.source_text
 
         if args.mode in ("dub", "both"):
-            if dub_reuses_sub:
+            if plan["dub_reuses_sub"]:
                 console.step("Reusing subtitle translation for dubbing")
                 dub_out = sub_out
-            elif dub_same:
+            elif plan["dub_same"]:
                 console.step(f"Source == target ({dub_lang}), skipping")
             for i, seg in enumerate(project.segments):
                 seg.translated_text_dub = dub_out[i].strip() or seg.source_text
+            if quality == "studio":
+                from youtube_auto_dub.timing_fit import fit_dub_segments
+
+                n_fit = fit_dub_segments(project.segments, dub_lang)
+                if n_fit:
+                    console.step(f"Shortened {n_fit} dub line(s) to fit source timing")
 
         console.success("Translation done")
         dt = time.perf_counter() - t0
@@ -243,8 +312,16 @@ async def run(args) -> None:
 
             # Resolve voice source
             sample = ref_txt = None
+            spk_refs: dict = {}
 
-            if tts_engine == "qwen" and do_clone:
+            if tts_engine == "qwen" and (do_clone or quality == "studio"):
+                from youtube_auto_dub.speakers import extract_speaker_refs
+
+                spk_refs = extract_speaker_refs(
+                    project.segments, project.audio_path, project.project_dir / "clone"
+                )
+                if spk_refs:
+                    console.step(f"Speaker clones: {len(spk_refs)}")
                 srt_path = run_tmp / "ref.srt"
                 write_srt(project.segments, srt_path)
                 entries = read_srt(str(srt_path))
@@ -255,13 +332,7 @@ async def run(args) -> None:
                 console.step(f"Persona: {persona}")
 
             # Build per-speaker voice map (or single voice when no diarization)
-            if not no_diarize and tts_engine != "qwen":
-                from youtube_auto_dub.speakers import speaker_voices as _sv
-                spk_voice_map = _sv(project.segments, dub_lang, args.gender)
-                console.step(f"Speaker voices: {spk_voice_map}")
-            else:
-                base_voice = pick_voice(dub_lang, args.gender) if tts_engine != "qwen" else None
-                spk_voice_map = {}
+            spk_voice_map, base_voice = _resolve_voices(no_diarize, tts_engine, project.segments, dub_lang, args.gender)
 
             sem = asyncio.Semaphore(TTS_CONCURRENCY)
             tts_cache_dir = project.project_dir / "tts"
@@ -275,8 +346,9 @@ async def run(args) -> None:
                 else:
                     voice = base_voice
 
+                clone_ref = spk_refs.get(seg.speaker if seg.speaker is not None else 0) or sample
                 seg.tts_audio_path = tts_cache_dir / tts_cache_key(
-                    tts_engine, voice or "", str(sample or ""), seg.translated_text_dub
+                    tts_engine, voice or "", str(clone_ref or ""), seg.translated_text_dub
                 )
                 if seg.tts_audio_path.exists() and seg.tts_audio_path.stat().st_size >= VOICE_MIN_FILE_SIZE:
                     console.step(f"TTS cache hit seg {i}")
@@ -290,7 +362,7 @@ async def run(args) -> None:
                         await speak_qwen(
                             seg.translated_text_dub,
                             dest,
-                            voice_sample=Path(sample) if sample else None,
+                            voice_sample=Path(clone_ref) if clone_ref else None,
                             ref_text=ref_txt,
                             language=dub_lang,
                             device=qwen_device,
@@ -374,6 +446,14 @@ async def run(args) -> None:
             dub_audio_path=project.dub_audio_path if args.mode in ("dub", "both") else None,
             output_path=out,
         )
+        if getattr(args, "lip_sync", False) and project.dub_audio_path:
+            from youtube_auto_dub.lip_sync import try_lip_sync
+
+            lips = out.with_name(out.stem + "_lipsync.mp4")
+            synced = try_lip_sync(project.video_path, project.dub_audio_path, lips)
+            if synced:
+                out = synced
+                console.success("Lip-sync rendered")
         console.success("Video rendered")
         dt = time.perf_counter() - t0
         stages.append(("Render", dt))

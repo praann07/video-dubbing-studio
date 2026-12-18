@@ -28,6 +28,8 @@ SR_WHISPER = 16000
 # ── Whisper defaults ──────────────────────────────────────────────────────
 
 WHISPER_DEFAULT_MODEL = "base"
+WHISPER_STUDIO_MODEL_CPU = "small"
+WHISPER_STUDIO_MODEL_CUDA = "medium"
 WHISPER_BEAM = 5
 WHISPER_BATCH = 16
 WHISPER_TEMPERATURES = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
@@ -122,6 +124,29 @@ TRANSLATE_BATCH_CHUNK = int(os.environ.get("YAD_TRANSLATE_CHUNK", "25"))
 TRANSLATE_BATCH_CONCURRENCY = int(os.environ.get("YAD_TRANSLATE_CONCURRENCY", "4"))
 TRANSLATE_RETRIES = int(os.environ.get("YAD_TRANSLATE_RETRIES", "3"))
 TRANSLATE_RETRY_DELAY = float(os.environ.get("YAD_TRANSLATE_RETRY_DELAY", "2.0"))
+
+# Approximate spoken characters per second (neural TTS). CJK glyphs are denser.
+SPEECH_CHARS_PER_SEC = {
+    "en": 14.5,
+    "de": 13.0,
+    "fr": 13.5,
+    "es": 14.0,
+    "pt": 14.0,
+    "it": 14.0,
+    "ru": 13.0,
+    "vi": 12.0,
+    "th": 11.0,
+    "id": 13.0,
+    "hi": 12.0,
+    "ar": 12.0,
+    "ja": 8.0,
+    "ko": 8.5,
+    "zh": 7.5,
+}
+SPEECH_BUDGET_SLACK = 0.92  # leave headroom so TTS does not hit the atempo cap
+
+SPEAKER_REF_MIN_DURATION = 2.0
+SPEAKER_REF_MAX_DURATION = 15.0
 
 
 # ── YouTube / yt-dlp defaults ─────────────────────────────────────────────

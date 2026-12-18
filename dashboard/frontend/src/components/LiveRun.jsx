@@ -112,7 +112,7 @@ export default function LiveRun({ onRunComplete }) {
 
       <div style={{ marginBottom: 16, fontSize: 13, color: '#94a3b8', marginTop: 8 }}>{latest ? `${STAGE_LABELS[latest.stage] || latest.stage}: ${latestDetail}` : 'Enter a video ID to watch a run.'}</div>
 
-      <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12, maxHeight: 420, overflowY: auto, fontFamily: 'ui-monospace, SFMono-Regular, monospace', fontSize: 12 }}>
+      <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12, maxHeight: 420, overflowY: 'auto', fontFamily: 'ui-monospace, SFMono-Regular, monospace', fontSize: 12 }}>
         {events.map((ev, i) => {
           const ts = new Date(ev.ts * 1000).toLocaleTimeString()
           const label = STAGE_LABELS[ev.stage] || ev.stage

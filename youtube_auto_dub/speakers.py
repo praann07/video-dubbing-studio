@@ -2,9 +2,11 @@
 
 import json
 import logging
+import shutil
+import subprocess
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -12,8 +14,14 @@ from youtube_auto_dub.settings import (
     DIARIZE_MAX_SPEAKERS,
     DIARIZE_SIMILARITY_THRESHOLD,
     LANG_MAP_PATH,
+    SPEAKER_REF_MAX_DURATION,
+    SPEAKER_REF_MIN_DURATION,
+    SR_TTS,
+    VOICE_MIN_FILE_SIZE,
     SubtitleSegment,
 )
+
+_FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 log = logging.getLogger(__name__)
 
@@ -202,3 +210,67 @@ def speaker_voices(segments: List[SubtitleSegment], lang: str, gender: str = "fe
     """Return {speaker_id: voice_name} for all unique speakers in segments."""
     ids = sorted({seg.speaker for seg in segments if seg.speaker is not None})
     return {sid: get_speaker_voice(sid, lang, gender) for sid in ids}
+
+
+def pick_speaker_windows(
+    segments: List[SubtitleSegment],
+    min_dur: float = SPEAKER_REF_MIN_DURATION,
+    max_dur: float = SPEAKER_REF_MAX_DURATION,
+) -> Dict[int, Tuple[float, float]]:
+    """Longest usable [start, end] window per speaker, capped at max_dur."""
+    by_spk: Dict[int, List[SubtitleSegment]] = {}
+    for seg in segments:
+        sid = 0 if seg.speaker is None else seg.speaker
+        by_spk.setdefault(sid, []).append(seg)
+
+    windows: Dict[int, Tuple[float, float]] = {}
+    for sid, segs in by_spk.items():
+        best = max(segs, key=lambda s: s.duration)
+        if best.duration < min_dur:
+            continue
+        end = min(best.end, best.start + max_dur)
+        windows[sid] = (best.start, end)
+    return windows
+
+
+def extract_speaker_refs(
+    segments: List[SubtitleSegment],
+    audio_path: Path,
+    dest_dir: Path,
+    min_dur: float = SPEAKER_REF_MIN_DURATION,
+    max_dur: float = SPEAKER_REF_MAX_DURATION,
+) -> Dict[int, Path]:
+    """Cut a short reference WAV per speaker from the source audio (for cloning)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    refs: Dict[int, Path] = {}
+    for sid, (start, end) in pick_speaker_windows(segments, min_dur, max_dur).items():
+        dest = dest_dir / f"spk_{sid}.wav"
+        if dest.exists() and dest.stat().st_size >= VOICE_MIN_FILE_SIZE:
+            refs[sid] = dest
+            continue
+        res = subprocess.run(
+            [
+                _FFMPEG,
+                "-y",
+                "-i",
+                str(audio_path),
+                "-ss",
+                f"{start:.3f}",
+                "-to",
+                f"{end:.3f}",
+                "-ar",
+                str(SR_TTS),
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                str(dest),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and dest.exists() and dest.stat().st_size >= VOICE_MIN_FILE_SIZE:
+            refs[sid] = dest
+        else:
+            log.warning("Speaker %s ref extract failed: %s", sid, (res.stderr or "")[-200:])
+    return refs

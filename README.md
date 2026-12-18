@@ -6,6 +6,8 @@
 
 Translate, subtitle, and dub any YouTube video automatically. Takes a URL and a target language — handles download, transcription, translation, TTS, and final render locally.
 
+`--quality studio` is the internship-grade path: tighter ASR, timing-fit translations, Demucs (or HPSS) background stems, and per-speaker clones when Qwen TTS is installed. It is **not** HeyGen. Lip-sync is opt-in and only runs if you install `musetalk` or `wav2lip` yourself.
+
 ---
 
 ## How it works
@@ -47,6 +49,7 @@ git clone https://github.com/heyncth/youtube-auto-dub.git
 cd youtube-auto-dub
 pip install .
 pip install ".[ambient]"  # optional: background-music mixing (librosa)
+pip install ".[studio]"   # Demucs stems + librosa + resemblyzer (large download)
 ```
 
 For GPU:
@@ -68,6 +71,9 @@ python -m youtube_auto_dub "https://youtube.com/watch?v=VIDEO_ID"
 
 # Just subtitles, Spanish
 youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -m sub -l es
+
+# Studio quality (timing-fit + stems + speaker clones when using Qwen)
+youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" --quality studio -e qwen
 
 # Dubbing only, French, female voice
 youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -m dub -l fr -g female
@@ -97,7 +103,9 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
 | `--source-lang` | | Source language code (default: auto-detect) |
 | `--no-tempo` | | Disable tempo alignment |
 | `--no-vad` | | Disable voice-activity detection |
+| `--quality` | | `fast` (default) or `studio` |
 | `--bg-music` | | Mix original background audio into dub |
+| `--lip-sync` | | Use musetalk/wav2lip if installed |
 | `--output-dir` | `-o` | Output directory (default: `./output`) |
 | `--version` | | Show version |
 

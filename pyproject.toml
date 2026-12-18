@@ -41,6 +41,11 @@ dashboard = [
 diarize = [
     "resemblyzer",
 ]
+studio = [
+    "librosa>=0.10",
+    "demucs>=4.0",
+    "resemblyzer",
+]
 
 [tool.setuptools.packages.find]
 include = ["youtube_auto_dub*"]
@@ -56,3 +61,4 @@ select = ["E", "F", "W", "I"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
