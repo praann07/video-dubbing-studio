@@ -24,6 +24,7 @@ dependencies = [
 
 [project.scripts]
 youtube-auto-dub = "youtube_auto_dub.command_line:main"
+youtube-auto-dub-mcp = "youtube_auto_dub.mcp_server:main"
 
 [project.optional-dependencies]
 dev = [
