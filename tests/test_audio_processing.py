@@ -97,3 +97,46 @@ class TestAlignBudget:
         audio.align_segments(info, source_duration=3.0, output=tmp_path / "out.wav")
         assert stretched, "2s clip in a 1s slot must be stretched"
         assert stretched[0] > 1.0
+
+
+class TestDuckAmbient:
+    def test_duck_ambient_attenuates_during_speech_and_swells_in_silence(self):
+        from youtube_auto_dub.audio_processing import duck_ambient
+
+        sr = 24000
+        t = np.linspace(0, 1, sr, endpoint=False, dtype=np.float32)
+        speech = np.concatenate([0.4 * np.sin(2 * np.pi * 220 * t), np.zeros(sr, dtype=np.float32)])
+        ambient = np.full(2 * sr, 0.5, dtype=np.float32)
+
+        ducked = duck_ambient(speech, ambient, sr=sr, active_gain=0.15, idle_gain=0.5)
+        rms_during_speech = float(np.sqrt(np.mean(ducked[int(0.2 * sr) : int(0.8 * sr)] ** 2)))
+        rms_during_silence = float(np.sqrt(np.mean(ducked[int(1.2 * sr) : int(1.9 * sr)] ** 2)))
+        assert rms_during_speech < rms_during_silence * 0.5
+
+
+class TestIsolateStems:
+    def test_isolate_stems_uses_cached_files(self, tmp_path):
+        from youtube_auto_dub.audio_processing import isolate_stems
+
+        src = tmp_path / "vid.wav"
+        src.write_bytes(b"x" * 2048)
+        vocals = tmp_path / "vid_vocals.wav"
+        ambient = tmp_path / "vid_no_vocals.wav"
+        vocals.write_bytes(b"v" * 2048)
+        ambient.write_bytes(b"a" * 2048)
+
+        v_out, a_out = isolate_stems(src, tmp_path, device="cpu")
+        assert v_out == vocals
+        assert a_out == ambient
+
+    def test_isolate_stems_falls_back_when_demucs_and_hpss_missing(self, monkeypatch, tmp_path):
+        import youtube_auto_dub.audio_processing as audio
+
+        src = tmp_path / "vid.wav"
+        src.write_bytes(b"x" * 2048)
+        monkeypatch.setattr(audio, "_run_demucs_stems", lambda *a, **k: (None, None))
+        monkeypatch.setattr(audio, "_isolate_hpss", lambda *a, **k: None)
+
+        v_out, a_out = audio.isolate_stems(src, tmp_path, device="cpu")
+        assert v_out == src
+        assert a_out is None

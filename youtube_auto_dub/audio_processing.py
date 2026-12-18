@@ -14,9 +14,11 @@ import soundfile as sf
 
 from youtube_auto_dub.console_ui import console
 from youtube_auto_dub.settings import (
+    AUDIO_AMBIENT_IDLE_GAIN,
     AUDIO_CROSSFADE_IN_MS,
     AUDIO_CROSSFADE_OUT_MS,
     AUDIO_DEFAULT_AMBIENT_GAIN,
+    AUDIO_DUCK_SMOOTH_MS,
     AUDIO_FINAL_FADE_MS,
     AUDIO_FINAL_PAD_MS,
     AUDIO_HPSS_KERNEL,
@@ -358,37 +360,57 @@ def _loudness(path: Path) -> float:
     return float(_loudnorm_json(path).get("input_i", -24.0))
 
 
-def _run_demucs(audio_path: Path, out: Path) -> Optional[Path]:
-    """Facebook Demucs two-stem split. Cached next to the source WAV when it works."""
+def _run_demucs_stems(
+    audio_path: Path,
+    vocals_out: Path,
+    ambient_out: Path,
+    device: str = "cpu",
+) -> tuple[Optional[Path], Optional[Path]]:
+    """Facebook Demucs two-stem split returning (vocals_path, no_vocals_path)."""
     try:
         import demucs  # noqa: F401
     except ImportError:
-        return None
-    work = out.parent / "demucs_work"
+        return None, None
+    from youtube_auto_dub.vram import gpu_stage
+
+    work = ambient_out.parent / "demucs_work"
     work.mkdir(parents=True, exist_ok=True)
-    res = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "demucs",
-            "--two-stems=vocals",
-            "-n",
-            "htdemucs",
-            "-o",
-            str(work),
-            str(audio_path),
-        ],
-        capture_output=True,
-        text=True,
-    )
+    with gpu_stage("demucs", device):
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "demucs",
+                "--two-stems=vocals",
+                "-n",
+                "htdemucs",
+                "-d",
+                "cuda" if str(device).startswith("cuda") else "cpu",
+                "-o",
+                str(work),
+                str(audio_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
     if res.returncode != 0:
         log.warning("demucs failed: %s", (res.stderr or res.stdout)[-400:])
-        return None
-    matches = list(work.rglob("no_vocals.wav"))
-    if not matches:
-        return None
-    shutil.copy2(matches[0], out)
-    return out
+        return None, None
+    no_vocals = list(work.rglob("no_vocals.wav"))
+    vocals = list(work.rglob("vocals.wav"))
+    if not no_vocals:
+        return None, None
+    shutil.copy2(no_vocals[0], ambient_out)
+    if vocals:
+        shutil.copy2(vocals[0], vocals_out)
+    return (vocals_out if vocals_out.exists() else None), ambient_out
+
+
+def _run_demucs(audio_path: Path, out: Path, device: str = "cpu") -> Optional[Path]:
+    """Facebook Demucs accompaniment stem (backwards-compatible wrapper)."""
+    vocals_cache = audio_path.with_name(f"{audio_path.stem}_vocals.wav")
+    _, ambient = _run_demucs_stems(audio_path, vocals_cache, out, device=device)
+    return ambient
 
 
 def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Optional[Path]:
@@ -406,7 +428,36 @@ def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Optional[Path]:
         return None
 
 
-def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path]:
+def isolate_stems(audio_path: Path, cache_dir: Path, device: str = "cpu") -> tuple[Path, Optional[Path]]:
+    """Split source audio into (speech_path, ambient_path) before ASR & diarization.
+
+    Uses cached Demucs stems when present; falls back to HPSS ambient or raw audio.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    vocals_cache = cache_dir / f"{audio_path.stem}_vocals.wav"
+    ambient_cache = cache_dir / f"{audio_path.stem}_no_vocals.wav"
+
+    if vocals_cache.exists() and vocals_cache.stat().st_size > 1024 and ambient_cache.exists() and ambient_cache.stat().st_size > 1024:
+        console.step("Using cached Demucs vocal & ambient stems")
+        return vocals_cache, ambient_cache
+
+    v_out, a_out = _run_demucs_stems(audio_path, vocals_cache, ambient_cache, device=device)
+    if v_out and a_out:
+        console.step("Separated vocals + accompaniment with Demucs")
+        return v_out, a_out
+
+    if ambient_cache.exists() and ambient_cache.stat().st_size > 1024:
+        return audio_path, ambient_cache
+
+    hpss_out = _isolate_hpss(audio_path, ambient_cache, sr=SR)
+    if hpss_out and hpss_out.exists():
+        console.step("Extracted ambient stem with HPSS fallback")
+        return audio_path, hpss_out
+
+    return audio_path, None
+
+
+def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR, device: str = "cpu") -> Optional[Path]:
     """Prefer Demucs accompaniment; fall back to librosa HPSS."""
     out.parent.mkdir(parents=True, exist_ok=True)
     cached = audio_path.with_name(f"{audio_path.stem}_no_vocals.wav")
@@ -414,11 +465,48 @@ def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR) -> Optional[Path
         shutil.copy2(cached, out)
         console.step("Using cached Demucs accompaniment")
         return out
-    if _run_demucs(audio_path, cached):
+    if _run_demucs(audio_path, cached, device=device):
         shutil.copy2(cached, out)
         console.step("Separated accompaniment with Demucs")
         return out
     return _isolate_hpss(audio_path, out, sr)
+
+
+def duck_ambient(
+    dub_vocals: np.ndarray,
+    ambient: np.ndarray,
+    sr: int = SR,
+    active_gain: float = AUDIO_DEFAULT_AMBIENT_GAIN,
+    idle_gain: float = AUDIO_AMBIENT_IDLE_GAIN,
+    smooth_ms: int = AUDIO_DUCK_SMOOTH_MS,
+) -> np.ndarray:
+    """Apply speech-aware sidechain ducking to the ambient track.
+
+    Attenuates background audio to `active_gain` while dubbed speech is active,
+    and smoothly swells back up to `idle_gain` during silent pauses.
+    """
+    n = min(len(dub_vocals), len(ambient))
+    if n == 0:
+        return ambient[:0].astype(np.float32)
+
+    voc = dub_vocals[:n].astype(np.float32)
+    amb = ambient[:n].astype(np.float32)
+
+    win = max(int(sr * smooth_ms / 1000), 1)
+    # Frame-level RMS -> linear interpolation gives smooth, click-free ducking
+    n_frames = max(n // win, 1)
+    trimmed = voc[: n_frames * win].reshape(n_frames, win)
+    frame_rms = np.sqrt(np.mean(trimmed**2, axis=1))
+    # Anything above ~ -38 dBFS counts as active speech
+    speech_activity = np.clip((frame_rms - 0.008) / 0.04, 0.0, 1.0)
+    # Simple 1-tap temporal smoothing so pauses swell naturally
+    for idx in range(1, len(speech_activity)):
+        alpha = 0.45 if speech_activity[idx] > speech_activity[idx - 1] else 0.15
+        speech_activity[idx] = alpha * speech_activity[idx] + (1.0 - alpha) * speech_activity[idx - 1]
+
+    centers = (np.arange(n_frames) + 0.5) * win
+    gain_env = idle_gain - (idle_gain - active_gain) * np.interp(np.arange(n), centers, speech_activity)
+    return (amb * gain_env.astype(np.float32)).astype(np.float32)
 
 
 def finalize_audio(
@@ -428,8 +516,10 @@ def finalize_audio(
     match_loudness: bool = True,
     mix_ambient: bool = False,
     ambient_gain: float = AUDIO_DEFAULT_AMBIENT_GAIN,
+    ambient_path: Optional[Path] = None,
+    device: str = "cpu",
 ) -> Path:
-    """Apply loudness normalisation and optional background mixing."""
+    """Apply loudness normalisation and optional speech-ducked background mixing."""
     if not match_loudness and not mix_ambient:
         if dubbed != output:
             shutil.copy2(dubbed, output)
@@ -470,36 +560,29 @@ def finalize_audio(
         work = tmp
 
     if mix_ambient:
-        bg = output.with_name("ambient.wav")
-        result = _isolate_ambient(original, bg, sr=SR)
-        if result and result.exists():
-            dur = sf.info(str(work)).duration
+        bg = (
+            ambient_path
+            if (ambient_path and ambient_path.exists())
+            else _isolate_ambient(original, output.with_name("ambient.wav"), sr=SR, device=device)
+        )
+        if bg and bg.exists():
+            dub_arr = _load_raw(work, SR)
+            amb_arr = _load_raw(bg, SR)
+            if len(amb_arr) < len(dub_arr):
+                amb_arr = np.pad(amb_arr, (0, len(dub_arr) - len(amb_arr)))
+            ducked = duck_ambient(
+                dub_arr,
+                amb_arr[: len(dub_arr)],
+                sr=SR,
+                active_gain=ambient_gain,
+                idle_gain=max(AUDIO_AMBIENT_IDLE_GAIN, ambient_gain),
+            )
+            mixed = dub_arr + ducked
+            pk = float(np.max(np.abs(mixed))) if len(mixed) else 0.0
+            if pk > 0.99:
+                mixed = mixed * (0.99 / pk)
             tmp = output.with_name(output.name + ".amb.wav")
-            # Gain applied once, via amix weights only
-            filt = (
-                f"[1:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[bg];[0:a][bg]amix=inputs=2:duration=first:weights=1 {ambient_gain:.2f}[out]"
-            )
-            subprocess.run(
-                [
-                    _FFMPEG,
-                    "-y",
-                    "-i",
-                    str(work),
-                    "-i",
-                    str(bg),
-                    "-filter_complex",
-                    filt,
-                    "-map",
-                    "[out]",
-                    "-ar",
-                    str(SR),
-                    "-ac",
-                    "1",
-                    str(tmp),
-                ],
-                capture_output=True,
-                check=True,
-            )
+            sf.write(str(tmp), mixed.astype(np.float32), SR)
             work = tmp
 
     if work != output:

@@ -15,6 +15,7 @@ from youtube_auto_dub.audio_processing import (
     build_align_info,
     finalize_audio,
     group_segments,
+    isolate_stems,
     overlay_dub,
     probe_duration,
     render_video,
@@ -77,7 +78,7 @@ def _translation_cache_key(model_name: str, lang_detected, texts: list, target: 
     return f"trans_{model_name}_{lang_detected}_{src_hash}_{target}"
 
 
-async def _transcribe_cached(project, model_name: str, device: str, source_lang, use_vad: bool):
+async def _transcribe_cached(project, model_name: str, device: str, source_lang, use_vad: bool, audio_path: Path = None):
     """Return (segments, lang_detected), reusing the transcription cache when present."""
     seg_cache_key = f"segments_{model_name}"
     cached = project.load_cache(seg_cache_key)
@@ -93,7 +94,7 @@ async def _transcribe_cached(project, model_name: str, device: str, source_lang,
         console.step("Prompting with video metadata")
 
     raw, lang_detected = transcribe(
-        project.audio_path,
+        audio_path or project.audio_path,
         model_name=model_name,
         device=device,
         language=source_lang,
@@ -227,6 +228,18 @@ async def run(args) -> None:
         run_tmp = TEMP_DIR / project.video_id
         run_tmp.mkdir(parents=True, exist_ok=True)
 
+        # ── 1b. Pre-ASR Stem Split ───────────────────────────────────
+        speech_audio_path = project.audio_path
+        ambient_path = None
+        if keep_bg or quality == "studio":
+            console.info("Isolating vocal & ambient stems")
+            t0 = time.perf_counter()
+            events.emit("stems", "start")
+            speech_audio_path, ambient_path = isolate_stems(project.audio_path, project.project_dir, device=device)
+            dt = time.perf_counter() - t0
+            stages.append(("Stems", dt))
+            events.emit("stems", "done", detail=f"{dt:.1f}s")
+
         # ── 2. Transcribe ────────────────────────────────────────────
         console.info(f"Transcribing ({model_name})")
         t0 = time.perf_counter()
@@ -234,7 +247,12 @@ async def run(args) -> None:
 
         with gpu_stage("transcribe", device):
             _, lang_detected = await _transcribe_cached(
-                project, model_name, device, source_lang, use_vad=not getattr(args, "no_vad", False)
+                project,
+                model_name,
+                device,
+                source_lang,
+                use_vad=not getattr(args, "no_vad", False),
+                audio_path=speech_audio_path,
             )
 
         texts = [seg.source_text for seg in project.segments]
@@ -250,7 +268,7 @@ async def run(args) -> None:
             events.emit("diarize", "start")
             try:
                 from youtube_auto_dub.speakers import diarize
-                diarize(project.segments, project.audio_path, n_speakers=n_speakers)
+                diarize(project.segments, speech_audio_path, n_speakers=n_speakers)
                 n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None}) or 1
                 console.success(f"Detected {n_detected_speakers} speaker(s)")
                 events.emit("diarize", "done", detail=f"{n_detected_speakers} speakers", n_speakers=n_detected_speakers)
@@ -319,14 +337,14 @@ async def run(args) -> None:
                 from youtube_auto_dub.speakers import extract_speaker_refs
 
                 spk_refs = extract_speaker_refs(
-                    project.segments, project.audio_path, project.project_dir / "clone"
+                    project.segments, speech_audio_path, project.project_dir / "clone"
                 )
                 if spk_refs:
                     console.step(f"Speaker clones: {len(spk_refs)}")
                 srt_path = run_tmp / "ref.srt"
                 write_srt(project.segments, srt_path)
                 entries = read_srt(str(srt_path))
-                sample = auto_clone_voice(project.audio_path, entries, project.project_dir / "clone")
+                sample = auto_clone_voice(speech_audio_path, entries, project.project_dir / "clone")
 
             if tts_engine == "qwen" and persona and not sample:
                 sample, ref_txt = resolve_persona(persona, dub_lang, device=qwen_device)
@@ -409,6 +427,8 @@ async def run(args) -> None:
                     match_loudness=True,
                     mix_ambient=keep_bg,
                     ambient_gain=AUDIO_DEFAULT_AMBIENT_GAIN if keep_bg else 0.0,
+                    ambient_path=ambient_path,
+                    device=device,
                 )
             else:
                 overlay_dub(project.audio_path, project.segments, project.dub_audio_path)
