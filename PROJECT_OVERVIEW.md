@@ -6,14 +6,14 @@
 > and the code disagree, the code is right and this file is a bug.
 
 - **Last updated:** 2026-12-18
-- **Latest commit:** `77d5186` — `feat/mesmerizer-v3` branch: **Milestone 1 complete** (VRAM `sm_120` guard + `gpu_stage`, pre-ASR stem isolation, sidechain-ducked ambient mixing, $F_0$ speaker gender estimation, multi-backend `LLMClient`, closed-loop **Isochrony Critic**)
-- **Tests:** 85 passing · **Lint:** ruff clean
+- **Latest commit:** `293f87c`..HEAD — `feat/mesmerizer-v3` branch: **Milestones 1, 2 & 3 complete** (M1 Agentic Core + Isochrony Critic, M2 Interactive Studio UI + MCP Server, M3 Isolated Lip-Sync Worker & Blackwell `cu128` setup)
+- **Tests:** 96 passing · **Lint:** ruff clean · **Frontend:** Vite production build verified
 - **Verified end-to-end:** yes (19 s YouTube video, English + German dubs, warm reruns ~3 s)
 
 ### Roadmap (v4 Agentic Dubbing Studio)
 1. **Milestone 1 (Complete):** GPU VRAM guard (`sm_120` check + `gpu_stage`), pre-ASR Demucs stem split, sidechain-ducked ambient mixing, $F_0$ gender-aware diarization, multi-backend LLM client (Gemini / Groq / local Ollama), and closed-loop **Isochrony Critic** (replace destructive tail-chopping with duration-targeted paraphrasing).
-2. **Milestone 2:** Interactive full-stack dashboard (launch runs from UI, live critic feed, inline segment editor + single-clip re-synth, A/B compare, optional MCP tool server).
-3. **Milestone 3:** Isolated `.venv-lipsync` worker for out-of-the-box Wav2Lip / MuseTalk 1.5 lip-sync on 8 GB VRAM.
+2. **Milestone 2 (Complete):** Interactive full-stack Studio dashboard (`POST /api/runs` job launcher, `GET /api/system`, live critic feed, inline segment editor + single-clip re-synth `PATCH /api/runs/{id}/segments/{idx}`, A/B compare) + zero-dependency stdio MCP server (`youtube-auto-dub-mcp`).
+3. **Milestone 3 (Complete):** Isolated `.venv-lipsync` worker (`scripts/lipsync_worker.py`) + one-command installer (`scripts/setup_lipsync.py --cu128 --upgrade-main-torch`) for Wav2Lip / RTX 50-series (`sm_120`).
 
 ---
 
@@ -237,6 +237,7 @@ Known limitations (accepted, with upgrade path):
 
 Format: `date — commit — one line`. Append only.
 
+- 2026-12-18 — `5019e84`..HEAD — Milestones 2 & 3 complete: persistent `studio_segments.json`, Studio UI (`POST /api/runs`, `GET /api/system`, inline single-segment re-synth + re-mux), React frontend rebuild, zero-dep stdio MCP server (`youtube_auto_dub/mcp_server.py`), isolated `.venv-lipsync` worker (`scripts/lipsync_worker.py`, `scripts/setup_lipsync.py --cu128`).
 - 2026-12-18 — `ef2b404`..HEAD — Milestone 1 implementation: `vram.py` (`sm_120` CUDA guard + `gpu_stage`), pre-ASR `isolate_stems` & `duck_ambient`, $F_0$ speaker gender detection in `speakers.py`, multi-backend `llm_client.py` (Gemini / Groq / local Ollama), closed-loop `critic.py` (Isochrony Critic + report metrics), wired in `pipeline.py` (85 tests passing, ruff clean).
 - 2026-12-18 — (pending commit) — `--quality studio`: timing-fit dub lines, Demucs stem split with HPSS fallback, per-speaker clone refs, optional `--lip-sync` adapter; extras `[studio]`; tests for timing_fit / speaker windows / quality preset.
 - 2026-12-18 — (pending commit) — bug-fix pass: fixed qwen `base_voice` NameError in TTS synth, corrected `n_detected_speakers` in reports, removed duplicate download event, extracted pure pipeline helpers (`_translation_plan`/`_translation_cache_key`/`_transcribe_cached`/`_translate_cached`/`_resolve_voices`) + `tests/test_pipeline.py` (13 tests, 44 total), fixed `--demo` to start the dashboard before the run, fixed `overflowY: auto` JSX crash in `LiveRun.jsx` (rebuilt dist), set `asyncio_default_fixture_loop_scope` to silence the pytest-asyncio warning.

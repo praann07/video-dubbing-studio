@@ -83,6 +83,15 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -m both -s en -d vi
 
 # Age-restricted — pull cookies from browser
 youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
+
+# Launch the interactive Studio Dashboard (paste URL, edit segments, A/B compare)
+youtube-auto-dub --dashboard "https://youtube.com/watch?v=VIDEO_ID"
+
+# Setup isolated Lip-Sync worker (add --cu128 --upgrade-main-torch for RTX 50-series)
+python scripts/setup_lipsync.py --cu128
+
+# Start MCP stdio server (for Claude Desktop / Cursor / Antigravity)
+youtube-auto-dub-mcp
 ```
 
 ### All options
