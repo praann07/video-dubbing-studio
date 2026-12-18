@@ -56,8 +56,15 @@ def _parser() -> argparse.ArgumentParser:
     proc = p.add_argument_group("Processing")
     proc.add_argument("--no-tempo", action="store_true", help="Disable tempo alignment (paste at original speed)")
     proc.add_argument("--no-vad", action="store_true", help="Disable voice-activity detection")
+    proc.add_argument("--no-diarize", action="store_true", help="Disable speaker diarization (all segments → one voice)")
+    proc.add_argument("--speakers", dest="n_speakers", type=int, default=None, help="Force exact speaker count for diarization")
     proc.add_argument("--bg-music", action="store_true", dest="preserve_bg", help="Mix original background audio into dub")
     proc.add_argument("-o", "--output-dir", help="Output directory (default: ./output)")
+
+    # ── Dashboard ─────────────────────────────────────────────────────
+    dash = p.add_argument_group("Dashboard")
+    dash.add_argument("--dashboard", action="store_true", help="Start the live dashboard server and open browser")
+    dash.add_argument("--demo", metavar="URL", help="Run a short video and open the Live Run screen")
 
     # ── Info ──────────────────────────────────────────────────────────
     p.add_argument("--version", action="version", version=f"youtube-auto-dub v{__version__}")
@@ -99,6 +106,17 @@ def main():
     p = _parser()
     args = p.parse_args()
 
+    # Dashboard-only mode: start server and open browser, no pipeline run
+    if getattr(args, "dashboard", False):
+        from dashboard.server import start_server
+        start_server(open_browser=True)
+        return
+
+    # Demo mode: run pipeline then open dashboard on Live Run screen
+    if getattr(args, "demo", None):
+        args.url = args.demo
+        args.dashboard = False
+
     _check_ffmpeg()
 
     try:
@@ -109,5 +127,11 @@ def main():
         console.print(f"\n[red]Error: {e}[/red]")
         raise SystemExit(1)
     else:
-        # Keep intermediates on failure for debugging; sweep only after success
         _clean_temp()
+
+    if getattr(args, "demo", None):
+        try:
+            from dashboard.server import start_server
+            start_server(open_browser=True)
+        except ImportError:
+            console.warning("Dashboard not available — run: pip install '.[dashboard]'")

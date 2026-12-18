@@ -5,8 +5,8 @@
 > updated and a line is appended to the Change Log at the bottom. If this file
 > and the code disagree, the code is right and this file is a bug.
 
-- **Last updated:** 2026-12-17
-- **Latest commit:** `8cea951` (perf: soundfile fast path, E402 fixes, hard-fail -o, path confinement)
+- **Last updated:** 2026-12-18
+- **Latest commit:** `8cea951` — `feat/mesmerizer-v3` branch has uncommitted changes: speaker diarization (resemblyzer), per-stage JSONL events, run reports (JSON + MD), FastAPI dashboard, new CLI flags `--no-diarize` / `--speakers` / `--dashboard` / `--demo`
 - **Tests:** 31 passing · **Lint:** ruff clean
 - **Verified end-to-end:** yes (19 s YouTube video, English + German dubs, warm reruns ~3 s)
 
@@ -133,9 +133,13 @@ temp/                        # per-run intermediates, swept after success (gitig
 | `--voice-clone` | auto-clone voice from the source audio (Qwen only) |
 | `--no-tempo` | disable tempo alignment (paste clips at original speed) |
 | `--no-vad` | disable voice-activity detection |
+| `--no-diarize` | disable speaker diarization (all segments → one voice) |
+| `--speakers` | force exact speaker count for diarization (default: auto) |
 | `--bg-music` | preserve background audio (HPSS ambient mix) |
 | `-o/--output-dir` | output directory — must be inside the repo `output/` root (hard error otherwise) |
 | `--version` | print version |
+| `--dashboard` | start the live dashboard server and open the browser |
+| `--demo` | run a short video then open the dashboard Live Run screen |
 
 Startup checks: `ffmpeg` and `ffprobe` must be on PATH (clear error if not).
 
@@ -174,9 +178,13 @@ Package `youtube_auto_dub/`:
 | `subtitles.py` | SRT parse/read (with `_confine` path guard), `_split_words()` gap-aware splitting, `_split_ratio()` proportional fallback, `refine_segments()` long-segment splitting |
 | `translator.py` | `GoogleTranslator`: RPC `MkEWBc` client (correct `f.req` envelope) + scrape fallback, bounded retry/backoff, `translate()`, `translate_batch()` (delimiter batching + per-segment fallback + warning), typed `TranslationError`/`RateLimitError`, async context manager |
 | `speech_synthesis.py` | `tts_cache_key()` (SHA-256), `pick_voice()` (lang→voice map), `speak_edge()` (edge-tts, retries/timeouts, MP3→real-WAV transcode via FFmpeg), `speak_qwen()` (chatterbox model, `asyncio.to_thread`), `resolve_persona()`, `auto_clone_voice()` |
-| `audio_processing.py` | the audio kitchen: `probe_duration()`, `group_segments()`, `write_srt()` (confined), `overlay_dub()` (replace track on silent timeline), `build_align_info()`, `_load_raw()` (soundfile fast path, FFmpeg fallback), `_stretch()` (atempo), `_crossfade()`, `_find_trim_point()`, `align_segments()` (budget fit, overlap warning), `_loudnorm_json()`/`_loudness()`, `_isolate_ambient()` (HPSS), `finalize_audio()` (two-pass loudnorm + ambient), `render_video()` (stream-copy vs burn-in, confined output, stderr surfaced) |
-| `pipeline.py` | the orchestrator: `run(args)` — resolves languages/engine/device, enforces output confinement, runs the 7 stages with cache checks, parallel sub/dub translation, per-segment TTS cache + isolation, per-run temp dir, assembles the timing table, prints output path |
+| `audio_processing.py` | the audio kitchen: `probe_duration()`, `group_segments()`, `write_srt()` (confined, optional `[Speaker N]` prefix), `overlay_dub()` (replace track on silent timeline), `build_align_info()`, `_load_raw()` (soundfile fast path, FFmpeg fallback), `_stretch()` (atempo), `_crossfade()`, `_find_trim_point()`, `align_segments()` (budget fit, overlap warning), `_loudnorm_json()`/`_loudness()`, `_isolate_ambient()` (HPSS), `finalize_audio()` (two-pass loudnorm + ambient), `render_video()` (stream-copy vs burn-in, confined output, stderr surfaced) |
+| `pipeline.py` | the orchestrator: `run(args)` — resolves languages/engine/device, enforces output confinement, runs the 7 stages (+ optional 2b diarize) with cache checks, parallel sub/dub translation, per-segment TTS cache + isolation, per-run temp dir, emits JSONL events per stage, assembles the timing table, writes run report, prints output path |
 | `language_map.json` | data: language code → Edge TTS voice names (male/female) |
+| `events.py` | lightweight JSONL event sink — one file per run (video_id + timestamp), `emit()` appends stage start/progress/done/error records, `current_run_id()` for report linkage |
+| `report.py` | writes `reports/<video_id>.json` + `.md` after each run (run id, URL, langs, stage timings, totals, segment/speaker counts, output path) |
+| `speakers.py` | speaker diarization: resemblyzer VoiceEncoder embeddings per segment, greedy agglomerative clustering (cosine similarity threshold, max-speaker cap), `speaker_voices()` maps speaker id → Edge TTS voice |
+| `dashboard/` | FastAPI server (`dashboard/server.py`) + React/Vite frontend (`dashboard/frontend/`): runs API, SSE event tail, media serving (original/dubbed audio, subtitles, output video), static SPA |
 
 Tests (`tests/`):
 
@@ -197,6 +205,7 @@ State:
   (EN dub, DE dub, `--no-tempo`), with caching demonstrated (warm reruns ~3 s for a 19 s video).
 - 31 unit tests, ruff clean; CI runs lint + tests on push.
 - Repo is a standalone (non-fork) public repo: https://github.com/praann07/video-dubbing-studio
+- `feat/mesmerizer-v3` (in progress): speaker diarization via resemblyzer (one voice per detected speaker, `[Speaker N]` SRT prefix), per-stage JSONL events sink, run reports (`reports/<id>.json` + `.md`), and a FastAPI + React dashboard (`--dashboard` / `--demo`). Diarization falls back to speaker 0 when resemblyzer is unavailable.
 
 Known limitations (accepted, with upgrade path):
 1. Translation depends on unofficial Google endpoints — retry/fallback in place; a
@@ -218,6 +227,7 @@ Known limitations (accepted, with upgrade path):
 Format: `date — commit — one line`. Append only.
 
 - 2026-12-17 — (this file added) — `PROJECT_OVERVIEW.md` created as the living overview document.
+- 2026-12-18 — (pending commit, feat/mesmerizer-v3) — speaker diarization (resemblyzer + per-speaker voices, `[Speaker N]` SRT prefix), JSONL events sink, run reports (`reports/<id>.json` + `.md`), FastAPI + React dashboard (`--dashboard`/`--demo`), new CLI flags `--no-diarize`/`--speakers`/`--dashboard`/`--demo`, `REPORTS_DIR` setting, `speaker` field on `SubtitleSegment`
 - 2026-12-17 — `8cea951` — soundfile fast path in `_load_raw` (16 clips 0.013 s), E402 import fixes, hard-fail `--output-dir`, path-confinement guards.
 - 2026-12-17 — `0adf781` — PyAV 19 pin (`av<19`), Google RPC `f.req` envelope fix (+test), UTF-8 console on Windows pipes.
 - 2026-12-17 — `be3ba0d` — removed accidental `.cline` tooling from repo, ignored it.

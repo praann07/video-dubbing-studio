@@ -12,9 +12,10 @@ _BASE = Path(__file__).resolve().parent.parent
 CACHE_DIR = Path(os.environ.get("YAD_CACHE_DIR", _BASE / ".cache")).resolve()
 OUTPUT_DIR = Path(os.environ.get("YAD_OUTPUT_DIR", _BASE / "output")).resolve()
 TEMP_DIR = Path(os.environ.get("YAD_TEMP_DIR", _BASE / "temp")).resolve()
+REPORTS_DIR = Path(os.environ.get("YAD_REPORTS_DIR", _BASE / "reports")).resolve()
 LANG_MAP_PATH = Path(__file__).resolve().parent / "language_map.json"
 
-for d in [CACHE_DIR, OUTPUT_DIR, TEMP_DIR]:
+for d in [CACHE_DIR, OUTPUT_DIR, TEMP_DIR, REPORTS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
 
@@ -83,6 +84,13 @@ TEMPO_OVERBUDGET_RATIO = 1.05
 TEMPO_UNDERBUDGET_RATIO = 0.95
 TEMPO_SLOWDOWN_DIVISOR = 0.92
 TEMPO_SLOWDOWN_FLOOR = 0.88
+
+
+# ── Diarization defaults ─────────────────────────────────────────────
+
+DIARIZE_SIMILARITY_THRESHOLD = float(os.environ.get("YAD_DIARIZE_THRESHOLD", "0.75"))
+DIARIZE_MIN_SPEAKERS = 1
+DIARIZE_MAX_SPEAKERS = int(os.environ.get("YAD_MAX_SPEAKERS", "8"))
 
 
 # ── Voice / TTS defaults ──────────────────────────────────────────────────
@@ -204,6 +212,7 @@ class SubtitleSegment:
     translated_text_dub: Optional[str] = None
     tts_audio_path: Optional[Path] = None
     index: int = 0
+    speaker: Optional[int] = None  # set by speakers.diarize(); None = no diarization
 
     @property
     def duration(self) -> float:

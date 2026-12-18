@@ -34,6 +34,13 @@ dev = [
 ambient = [
     "librosa>=0.10",
 ]
+dashboard = [
+    "fastapi>=0.100",
+    "uvicorn>=0.20",
+]
+diarize = [
+    "resemblyzer",
+]
 
 [tool.setuptools.packages.find]
 include = ["youtube_auto_dub*"]

@@ -133,11 +133,13 @@ def _stamp(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def write_srt(segments: List[SubtitleSegment], path: Path):
+def write_srt(segments: List[SubtitleSegment], path: Path, show_speaker: bool = False):
     path = _confine(path)
     with open(path, "w", encoding="utf-8") as f:
         for i, seg in enumerate(segments, 1):
             txt = seg.translated_text_sub or seg.source_text
+            if show_speaker and seg.speaker is not None:
+                txt = f"[Speaker {seg.speaker + 1}] {txt}"
             f.write(f"{i}\n{_stamp(seg.start)} --> {_stamp(seg.end)}\n{txt}\n\n")
 
 

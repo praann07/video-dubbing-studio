@@ -5,3 +5,6 @@ __pycache__/
 temp/
 output/
 .cline/
+.commandcode/
+dashboard/frontend/node_modules/
+dashboard/frontend/dist/
