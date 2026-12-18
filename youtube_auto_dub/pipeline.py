@@ -7,7 +7,6 @@ import shutil
 import time
 from pathlib import Path
 
-import torch
 from rich.table import Table
 
 from youtube_auto_dub import events, report
@@ -46,6 +45,7 @@ from youtube_auto_dub.speech_synthesis import (
 from youtube_auto_dub.subtitles import read_srt
 from youtube_auto_dub.transcription import build_hint, transcribe
 from youtube_auto_dub.translator import GoogleTranslator
+from youtube_auto_dub.vram import gpu_stage, select_device
 
 log = logging.getLogger(__name__)
 
@@ -169,7 +169,7 @@ async def run(args) -> None:
     else:
         out_root = OUTPUT_DIR
     out_root.mkdir(parents=True, exist_ok=True)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = select_device(warn_fn=console.warning)
     apply_quality_preset(args, cuda=device == "cuda")
     qwen_device = "cpu" if device == "cpu" else f"{device}:0"
     source_lang = getattr(args, "lang_src", None) or None
@@ -232,9 +232,10 @@ async def run(args) -> None:
         t0 = time.perf_counter()
         events.emit("transcribe", "start", detail=model_name)
 
-        _, lang_detected = await _transcribe_cached(
-            project, model_name, device, source_lang, use_vad=not getattr(args, "no_vad", False)
-        )
+        with gpu_stage("transcribe", device):
+            _, lang_detected = await _transcribe_cached(
+                project, model_name, device, source_lang, use_vad=not getattr(args, "no_vad", False)
+            )
 
         texts = [seg.source_text for seg in project.segments]
         dt = time.perf_counter() - t0
