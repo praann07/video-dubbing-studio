@@ -95,6 +95,7 @@ TEMPO_SLOWDOWN_FLOOR = 0.88
 DIARIZE_SIMILARITY_THRESHOLD = float(os.environ.get("YAD_DIARIZE_THRESHOLD", "0.75"))
 DIARIZE_MIN_SPEAKERS = 1
 DIARIZE_MAX_SPEAKERS = int(os.environ.get("YAD_MAX_SPEAKERS", "8"))
+DIARIZE_GENDER_F0_THRESHOLD_HZ = 165.0
 
 
 # ── Voice / TTS defaults ──────────────────────────────────────────────────

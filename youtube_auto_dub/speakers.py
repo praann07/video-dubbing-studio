@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from youtube_auto_dub.settings import (
+    DIARIZE_GENDER_F0_THRESHOLD_HZ,
     DIARIZE_MAX_SPEAKERS,
     DIARIZE_SIMILARITY_THRESHOLD,
     LANG_MAP_PATH,
@@ -125,12 +126,7 @@ def _load_lang_map() -> dict:
         return json.load(f)
 
 
-def get_speaker_voice(speaker_id: int, lang: str, gender: str = "female") -> str:
-    """
-    Deterministic: speaker 0 → voices[0], speaker 1 → voices[1], etc.
-    Cycles if there are more speakers than voices.
-    Falls back to opposite gender if the requested gender has no voices.
-    """
+def _voice_pool(lang: str, gender: str = "female") -> list[str]:
     data = _load_lang_map()
     if lang not in data:
         raise ValueError(f"Language {lang} not in language_map.json")
@@ -140,7 +136,82 @@ def get_speaker_voice(speaker_id: int, lang: str, gender: str = "female") -> str
         voices = data[lang]["voices"].get(alt, [])
     if not voices:
         raise ValueError(f"No voices for {lang}")
+    return voices
+
+
+def get_speaker_voice(speaker_id: int, lang: str, gender: str = "female") -> str:
+    """
+    Deterministic: speaker 0 → voices[0], speaker 1 → voices[1], etc.
+    Cycles if there are more speakers than voices.
+    Falls back to opposite gender if the requested gender has no voices.
+    """
+    voices = _voice_pool(lang, gender)
     return voices[speaker_id % len(voices)]
+
+
+def _estimate_pitch_hz(clip: np.ndarray, sr: int, fmin: float = 75.0, fmax: float = 320.0) -> Optional[float]:
+    """Estimate median fundamental frequency (Hz) of voiced frames via normalized autocorrelation."""
+    frame_len = max(int(0.04 * sr), 256)
+    hop = max(frame_len // 2, 128)
+    if len(clip) < frame_len:
+        return None
+    min_lag = max(int(sr / fmax), 1)
+    max_lag = min(int(sr / fmin), frame_len - 1)
+    if max_lag <= min_lag:
+        return None
+
+    pitches = []
+    for start in range(0, len(clip) - frame_len + 1, hop):
+        frame = clip[start : start + frame_len]
+        rms = float(np.sqrt(np.mean(frame**2)))
+        if rms < 0.01:
+            continue
+        frame = frame - float(np.mean(frame))
+        corr = np.correlate(frame, frame, mode="full")[frame_len - 1 :]
+        if corr[0] <= 1e-8:
+            continue
+        norm_corr = corr / corr[0]
+        window = norm_corr[min_lag : max_lag + 1]
+        best_rel = int(np.argmax(window))
+        if window[best_rel] >= 0.45:
+            pitches.append(sr / (min_lag + best_rel))
+
+    if not pitches:
+        return None
+    return float(np.median(pitches))
+
+
+def estimate_speaker_gender(
+    audio_path: Path,
+    segments: List[SubtitleSegment],
+    f0_threshold: float = DIARIZE_GENDER_F0_THRESHOLD_HZ,
+) -> Dict[int, str]:
+    """Infer 'male' vs 'female' per speaker ID from median vocal F0."""
+    try:
+        import soundfile as sf
+
+        data, file_sr = sf.read(str(audio_path), dtype="float32")
+    except Exception as exc:
+        log.debug("Pitch gender estimation skipped: %s", exc)
+        return {}
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+
+    by_spk: Dict[int, List[np.ndarray]] = {}
+    for seg in segments:
+        sid = 0 if seg.speaker is None else seg.speaker
+        s, e = max(int(seg.start * file_sr), 0), min(int(seg.end * file_sr), len(data))
+        if e - s >= int(0.3 * file_sr):
+            by_spk.setdefault(sid, []).append(data[s:e])
+
+    genders: Dict[int, str] = {}
+    for sid, clips in by_spk.items():
+        # Sample up to ~8s per speaker to keep pitch estimation sub-10ms
+        joined = np.concatenate(clips)[: file_sr * 8]
+        f0 = _estimate_pitch_hz(joined, file_sr)
+        if f0 is not None:
+            genders[sid] = "male" if f0 < f0_threshold else "female"
+    return genders
 
 
 # ── Public API ──────────────────────────────────────────────────────────
@@ -206,10 +277,23 @@ def diarize(
     return segments
 
 
-def speaker_voices(segments: List[SubtitleSegment], lang: str, gender: str = "female") -> dict[int, str]:
+def speaker_voices(
+    segments: List[SubtitleSegment],
+    lang: str,
+    gender: str = "female",
+    speaker_genders: Optional[Dict[int, str]] = None,
+) -> dict[int, str]:
     """Return {speaker_id: voice_name} for all unique speakers in segments."""
     ids = sorted({seg.speaker for seg in segments if seg.speaker is not None})
-    return {sid: get_speaker_voice(sid, lang, gender) for sid in ids}
+    used_counts: Dict[str, int] = {}
+    out: dict[int, str] = {}
+    for sid in ids:
+        g = (speaker_genders or {}).get(sid, gender)
+        pool = _voice_pool(lang, g)
+        idx = used_counts.get(g, 0)
+        out[sid] = pool[idx % len(pool)]
+        used_counts[g] = idx + 1
+    return out
 
 
 def pick_speaker_windows(

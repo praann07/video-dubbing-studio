@@ -142,7 +142,14 @@ def apply_quality_preset(args, cuda: bool) -> None:
         args.auto_clone = True
 
 
-def _resolve_voices(no_diarize: bool, tts_engine: str, segments: list, dub_lang: str, gender: str):
+def _resolve_voices(
+    no_diarize: bool,
+    tts_engine: str,
+    segments: list,
+    dub_lang: str,
+    gender: str,
+    speaker_genders: dict | None = None,
+):
     """Return (spk_voice_map, base_voice).
 
     - diarization on + edge → per-speaker map, base_voice None
@@ -151,7 +158,7 @@ def _resolve_voices(no_diarize: bool, tts_engine: str, segments: list, dub_lang:
     if not no_diarize and tts_engine != "qwen":
         from youtube_auto_dub.speakers import speaker_voices as _sv
 
-        spk_voice_map = _sv(segments, dub_lang, gender)
+        spk_voice_map = _sv(segments, dub_lang, gender, speaker_genders=speaker_genders)
         console.step(f"Speaker voices: {spk_voice_map}")
         return spk_voice_map, None
     base_voice = pick_voice(dub_lang, gender) if tts_engine != "qwen" else None
@@ -262,13 +269,16 @@ async def run(args) -> None:
 
         # ── 2b. Diarize ──────────────────────────────────────────────
         n_detected_speakers = 1
+        speaker_genders: dict = {}
         if not no_diarize and args.mode in ("dub", "both"):
             console.info("Diarizing speakers")
             t0 = time.perf_counter()
             events.emit("diarize", "start")
             try:
-                from youtube_auto_dub.speakers import diarize
+                from youtube_auto_dub.speakers import diarize, estimate_speaker_gender
+
                 diarize(project.segments, speech_audio_path, n_speakers=n_speakers)
+                speaker_genders = estimate_speaker_gender(speech_audio_path, project.segments)
                 n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None}) or 1
                 console.success(f"Detected {n_detected_speakers} speaker(s)")
                 events.emit("diarize", "done", detail=f"{n_detected_speakers} speakers", n_speakers=n_detected_speakers)
@@ -351,7 +361,9 @@ async def run(args) -> None:
                 console.step(f"Persona: {persona}")
 
             # Build per-speaker voice map (or single voice when no diarization)
-            spk_voice_map, base_voice = _resolve_voices(no_diarize, tts_engine, project.segments, dub_lang, args.gender)
+            spk_voice_map, base_voice = _resolve_voices(
+                no_diarize, tts_engine, project.segments, dub_lang, args.gender, speaker_genders=speaker_genders
+            )
 
             sem = asyncio.Semaphore(TTS_CONCURRENCY)
             tts_cache_dir = project.project_dir / "tts"
