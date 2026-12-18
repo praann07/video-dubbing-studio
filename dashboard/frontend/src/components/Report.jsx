@@ -1,20 +1,27 @@
 import React from 'react'
+import { API } from '../App.jsx'
 
-const API = 'http://127.0.0.1:8765'
-
-export default function Report({ run }) {
+export default function Report({ run, onCompare }) {
   if (!run) return <div style={{ padding: 24, color: '#94a3b8' }}>Select a run from the library.</div>
 
   const stages = Object.entries(run.stages || {}).map(([name, s]) => ({ name, ...(typeof s === 'number' ? { s } : {}) }))
+  const critic = run.critic
 
   return (
-    <div style={{ padding: 24, maxWidth: 1000, margin: '0 auto', color: '#e2e8f0', fontFamily: 'system-ui, sans-serif' }}>
+    <div style={{ maxWidth: 1000, margin: '0 auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <h2 style={{ color: '#38bdf8', margin: 0 }}>Run Report</h2>
-        <span style={{ fontSize: 12, color: '#94a3b8' }}>{run.video_id}</span>
+        <h2 style={{ color: '#38bdf8', margin: 0 }}>Run Report — {run.video_id}</h2>
+        {onCompare && (
+          <button
+            onClick={() => onCompare(run)}
+            style={{ padding: '7px 14px', borderRadius: 6, border: 'none', background: '#38bdf8', color: '#0b1120', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}
+          >
+            Open Compare & Editor
+          </button>
+        )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 20 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 20 }}>
         <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12 }}>
           <div style={{ fontSize: 12, color: '#94a3b8' }}>Mode</div>
           <div style={{ fontSize: 15, fontWeight: 600 }}>{run.mode}</div>
@@ -22,10 +29,6 @@ export default function Report({ run }) {
         <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12 }}>
           <div style={{ fontSize: 12, color: '#94a3b8' }}>Sub / Dub</div>
           <div style={{ fontSize: 15, fontWeight: 600 }}>{run.langs?.sub} / {run.langs?.dub}</div>
-        </div>
-        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12 }}>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>Source</div>
-          <div style={{ fontSize: 15, fontWeight: 600 }}>{run.langs?.source || 'auto'}</div>
         </div>
         <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, padding: 12 }}>
           <div style={{ fontSize: 12, color: '#94a3b8' }}>Segments</div>
@@ -40,6 +43,17 @@ export default function Report({ run }) {
           <div style={{ fontSize: 15, fontWeight: 600, color: '#38bdf8' }}>{run.total_s}s</div>
         </div>
       </div>
+
+      {critic && (
+        <div style={{ background: '#0f172a', border: '1px solid rgba(56,189,248,0.35)', borderRadius: 8, padding: 16, marginBottom: 20 }}>
+          <h3 style={{ color: '#38bdf8', marginTop: 0, marginBottom: 10, fontSize: 14 }}>Isochrony Critic Summary</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, fontSize: 13 }}>
+            <div><span style={{ color: '#94a3b8' }}>Outliers (Before → After)</span><br /><b>{critic.outliers_initial} → {critic.outliers_final}</b></div>
+            <div><span style={{ color: '#94a3b8' }}>Rewritten / Improved</span><br /><b>{critic.rewritten} / {critic.improved}</b></div>
+            <div><span style={{ color: '#94a3b8' }}>Mean Timing Error</span><br /><b>{critic.mean_abs_err_before} → {critic.mean_abs_err_after}</b></div>
+          </div>
+        </div>
+      )}
 
       <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, overflow: 'hidden' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -58,7 +72,7 @@ export default function Report({ run }) {
             ))}
             <tr style={{ fontWeight: 700, borderTop: '2px solid #334155' }}>
               <td style={{ padding: 10, color: '#38bdf8' }}>TOTAL</td>
-              <td style={{ padding: 10, color: '#38bdf8' }}>{run.total_s.toFixed(2)}s</td>
+              <td style={{ padding: 10, color: '#38bdf8' }}>{Number(run.total_s || 0).toFixed(2)}s</td>
             </tr>
           </tbody>
         </table>
@@ -70,14 +84,8 @@ export default function Report({ run }) {
           <video controls width="100%" style={{ background: '#000', borderRadius: 6 }}>
             <source src={`${API}/api/media/${encodeURIComponent(run.video_id)}/output`} type="video/mp4" />
           </video>
-          <div style={{ marginTop: 10, fontSize: 12, color: '#94a3b8' }}>{run.output}</div>
         </div>
       )}
-
-      <details style={{ marginTop: 20, background: '#0f172a', border: '1px solid #1e293b', borderRadius: 8, overflow: 'hidden' }}>
-        <summary style={{ padding: 12, color: '#94a3b8', fontSize: 12, cursor: 'pointer' }}>Raw JSON</summary>
-        <pre style={{ padding: 12, fontSize: 11, overflow: 'auto', maxHeight: 300, color: '#cbd5e1' }}>{JSON.stringify(run, null, 2)}</pre>
-      </details>
     </div>
   )
 }
