@@ -137,6 +137,10 @@ LLM_OLLAMA_URL = os.environ.get("YAD_OLLAMA_URL", "http://127.0.0.1:11434")
 LLM_OLLAMA_MODEL = os.environ.get("YAD_OLLAMA_MODEL", "")
 LLM_TIMEOUT = int(os.environ.get("YAD_LLM_TIMEOUT", "60"))
 
+CRITIC_MIN_RATIO = 0.85
+CRITIC_MAX_RATIO = 1.25
+CRITIC_MAX_PASSES = 2
+
 # Approximate spoken characters per second (neural TTS). CJK glyphs are denser.
 SPEECH_CHARS_PER_SEC = {
     "en": 14.5,
