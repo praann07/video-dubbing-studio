@@ -124,7 +124,7 @@ class LLMClient:
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
         }
-        resp = await self.client.post(url, params={"key": key}, json=payload)
+        resp = await self.client.post(url, headers={"x-goog-api-key": key}, json=payload)
         if resp.status_code != 200:
             raise LLMTranslationError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
         data = resp.json()

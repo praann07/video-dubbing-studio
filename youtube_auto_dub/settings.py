@@ -150,7 +150,7 @@ TRANSLATE_RETRY_DELAY = float(os.environ.get("YAD_TRANSLATE_RETRY_DELAY", "2.0")
 # ── LLM / Agentic translation defaults ────────────────────────────────────
 
 LLM_DEFAULT_BACKEND = os.environ.get("YAD_LLM_BACKEND", "auto")
-LLM_GEMINI_MODEL = os.environ.get("YAD_GEMINI_MODEL", "gemini-2.5-flash")
+LLM_GEMINI_MODEL = os.environ.get("YAD_GEMINI_MODEL", "gemini-3.5-flash-lite")
 LLM_GROQ_MODEL = os.environ.get("YAD_GROQ_MODEL", "llama-3.3-70b-versatile")
 LLM_XAI_MODEL = os.environ.get("YAD_XAI_MODEL", "grok-3-mini")
 LLM_OLLAMA_URL = os.environ.get("YAD_OLLAMA_URL", "http://127.0.0.1:11434")
