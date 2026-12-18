@@ -6,12 +6,12 @@
 > and the code disagree, the code is right and this file is a bug.
 
 - **Last updated:** 2026-12-18
-- **Latest commit:** `969d8db` — `feat/mesmerizer-v3` branch: studio v4 ("Mesmerizer") design spec & Milestone 1 implementation plan added (`docs/superpowers/specs/2026-12-18-agentic-dubbing-studio-design.md`, `docs/superpowers/plans/2026-12-18-milestone1-studio-core.md`)
-- **Tests:** 44+ passing · **Lint:** ruff clean
+- **Latest commit:** `77d5186` — `feat/mesmerizer-v3` branch: **Milestone 1 complete** (VRAM `sm_120` guard + `gpu_stage`, pre-ASR stem isolation, sidechain-ducked ambient mixing, $F_0$ speaker gender estimation, multi-backend `LLMClient`, closed-loop **Isochrony Critic**)
+- **Tests:** 85 passing · **Lint:** ruff clean
 - **Verified end-to-end:** yes (19 s YouTube video, English + German dubs, warm reruns ~3 s)
 
 ### Roadmap (v4 Agentic Dubbing Studio)
-1. **Milestone 1 (Active):** GPU VRAM guard (`sm_120` check + `gpu_stage`), pre-ASR Demucs stem split, sidechain-ducked ambient mixing, $F_0$ gender-aware diarization, multi-backend LLM client (Gemini / Groq / local Ollama), and closed-loop **Isochrony Critic** (replace destructive tail-chopping with duration-targeted paraphrasing).
+1. **Milestone 1 (Complete):** GPU VRAM guard (`sm_120` check + `gpu_stage`), pre-ASR Demucs stem split, sidechain-ducked ambient mixing, $F_0$ gender-aware diarization, multi-backend LLM client (Gemini / Groq / local Ollama), and closed-loop **Isochrony Critic** (replace destructive tail-chopping with duration-targeted paraphrasing).
 2. **Milestone 2:** Interactive full-stack dashboard (launch runs from UI, live critic feed, inline segment editor + single-clip re-synth, A/B compare, optional MCP tool server).
 3. **Milestone 3:** Isolated `.venv-lipsync` worker for out-of-the-box Wav2Lip / MuseTalk 1.5 lip-sync on 8 GB VRAM.
 
@@ -237,6 +237,7 @@ Known limitations (accepted, with upgrade path):
 
 Format: `date — commit — one line`. Append only.
 
+- 2026-12-18 — `ef2b404`..HEAD — Milestone 1 implementation: `vram.py` (`sm_120` CUDA guard + `gpu_stage`), pre-ASR `isolate_stems` & `duck_ambient`, $F_0$ speaker gender detection in `speakers.py`, multi-backend `llm_client.py` (Gemini / Groq / local Ollama), closed-loop `critic.py` (Isochrony Critic + report metrics), wired in `pipeline.py` (85 tests passing, ruff clean).
 - 2026-12-18 — (pending commit) — `--quality studio`: timing-fit dub lines, Demucs stem split with HPSS fallback, per-speaker clone refs, optional `--lip-sync` adapter; extras `[studio]`; tests for timing_fit / speaker windows / quality preset.
 - 2026-12-18 — (pending commit) — bug-fix pass: fixed qwen `base_voice` NameError in TTS synth, corrected `n_detected_speakers` in reports, removed duplicate download event, extracted pure pipeline helpers (`_translation_plan`/`_translation_cache_key`/`_transcribe_cached`/`_translate_cached`/`_resolve_voices`) + `tests/test_pipeline.py` (13 tests, 44 total), fixed `--demo` to start the dashboard before the run, fixed `overflowY: auto` JSX crash in `LiveRun.jsx` (rebuilt dist), set `asyncio_default_fixture_loop_scope` to silence the pytest-asyncio warning.
 - 2026-12-17 — (this file added) — `PROJECT_OVERVIEW.md` created as the living overview document.

@@ -98,6 +98,7 @@ youtube-auto-dub "https://youtube.com/watch?v=VIDEO_ID" -b chrome
 | `--model` | | Whisper model: `tiny`, `base`, `small`, `medium`, `large` (default: `base`) |
 | `--browser` | `-b` | Cookie source: `chrome`, `edge`, `firefox` |
 | `--tts-engine` | `-e` | `edge` or `qwen` (default: `edge`) |
+| `--llm-backend` | | `auto`, `gemini`, `groq`, `ollama`, or `none` (default: `auto`) |
 | `--voice` | | Qwen3-TTS persona: `narrator-m`, `young-f`, etc. |
 | `--voice-clone` | | Auto-clone voice from source audio |
 | `--source-lang` | | Source language code (default: auto-detect) |
@@ -122,7 +123,9 @@ All defaults are centralized in `youtube_auto_dub/settings.py` and can be overri
 | `YAD_OUTPUT_DIR` | `./output` | Final videos |
 | `YAD_SAMPLE_RATE` | `24000` | TTS sample rate |
 | `YAD_EXPORT_SR` | `16000` | Source audio export rate (Whisper-native) |
-| `YAD_AMBIENT_GAIN` | `0.15` | Background music volume |
+| `YAD_AMBIENT_GAIN` | `0.15` | Background music volume during speech (swells in pauses) |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` | *(unset)* | Optional free-tier LLM keys for context translation + Isochrony Critic |
+| `YAD_OLLAMA_URL` / `YAD_OLLAMA_MODEL` | `http://127.0.0.1:11434` | Local Ollama endpoint for offline LLM translation + critic loop |
 
 Voices are mapped in `youtube_auto_dub/language_map.json`. Edit to add languages or change voices:
 

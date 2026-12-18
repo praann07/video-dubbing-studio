@@ -22,10 +22,13 @@ from youtube_auto_dub.audio_processing import (
     write_srt,
 )
 from youtube_auto_dub.console_ui import console
+from youtube_auto_dub.critic import run_isochrony_critic
 from youtube_auto_dub.downloader import download_project
+from youtube_auto_dub.llm_client import LLMClient
 from youtube_auto_dub.settings import (
     AUDIO_DEFAULT_AMBIENT_GAIN,
     DEFAULT_TTS_ENGINE,
+    LLM_DEFAULT_BACKEND,
     OUTPUT_DIR,
     TEMP_DIR,
     TTS_CONCURRENCY,
@@ -114,20 +117,63 @@ async def _transcribe_cached(project, model_name: str, device: str, source_lang,
     return project.segments, lang_detected
 
 
-async def _translate_cached(project, texts: list, model_name: str, lang_detected, source_lang, target: str) -> list:
-    """Translate `texts` to `target`, reusing the cache when present (reruns skip this)."""
-    key = _translation_cache_key(model_name, lang_detected, texts, target)
+async def _brief_cached(project, llm_client, texts: list, source_lang: str, target: str) -> dict:
+    """Return cached or freshly extracted localization brief for (source_lang, target)."""
+    key = f"brief_{source_lang or 'auto'}_{target}"
+    hit = project.load_cache(key)
+    if isinstance(hit, dict):
+        return hit
+    brief = await llm_client.build_translation_brief(project.metadata, texts, source_lang, target)
+    project.save_cache(key, brief)
+    return brief
+
+
+async def _translate_cached(
+    project,
+    texts: list,
+    model_name: str,
+    lang_detected,
+    source_lang,
+    target: str,
+    llm_client=None,
+    brief_out: dict | None = None,
+) -> list:
+    """Translate `texts` to `target`, preferring LLM context translation with Google fallback."""
+    backend = await llm_client.detect_backend() if llm_client is not None else None
+    key_prefix = f"llm_{backend}_" if backend else ""
+    key = f"{key_prefix}{_translation_cache_key(model_name, lang_detected, texts, target)}"
     hit = project.load_cache(key)
     if isinstance(hit, list) and len(hit) == len(texts):
         console.step(f"Using cached translation -> {target.upper()}")
         return hit
+
+    if backend and llm_client is not None:
+        console.step(f"Translating {len(texts)} segs -> {target.upper()} ({backend})")
+        try:
+            brief = await _brief_cached(project, llm_client, texts, source_lang or lang_detected or "auto", target)
+            if brief_out is not None:
+                brief_out.update(brief)
+            out = await llm_client.translate_segments(
+                project.segments, brief, source_lang or lang_detected or "auto", target
+            )
+            project.save_cache(key, out)
+            return out
+        except Exception as exc:
+            console.warning(f"LLM translation failed ({exc}); falling back to Google Translate")
+
+    fb_key = _translation_cache_key(model_name, lang_detected, texts, target)
+    fb_hit = project.load_cache(fb_key)
+    if isinstance(fb_hit, list) and len(fb_hit) == len(texts):
+        console.step(f"Using cached translation -> {target.upper()}")
+        return fb_hit
+
     console.step(f"Translating {len(texts)} segs -> {target.upper()}")
     xl = GoogleTranslator()
     try:
         out = await xl.translate_batch(texts, source=source_lang or lang_detected or "auto", target=target)
     finally:
         await xl.close()
-    project.save_cache(key, out)
+    project.save_cache(fb_key, out)
     return out
 
 
@@ -192,6 +238,10 @@ async def run(args) -> None:
     no_diarize = getattr(args, "no_diarize", False)
     n_speakers = getattr(args, "n_speakers", None)
     show_speaker_srt = not no_diarize  # show [Speaker N] in SRT when diarization is on
+    llm_backend_pref = getattr(args, "llm_backend", LLM_DEFAULT_BACKEND)
+
+    llm_client = LLMClient(llm_backend_pref)
+    active_llm = await llm_client.detect_backend()
 
     # ── UI ────────────────────────────────────────────────────────────
     console.header("YouTube Auto Dub")
@@ -207,6 +257,7 @@ async def run(args) -> None:
     t.add_row("ASR", f"[#e5e7eb]{model_name.upper()} ({device.upper()})[/#e5e7eb]")
     t.add_row("Quality", f"[#e5e7eb]{quality.upper()}[/#e5e7eb]")
     t.add_row("TTS", f"[#e5e7eb]{tts_engine.upper()}[/#e5e7eb]")
+    t.add_row("LLM", f"[#e5e7eb]{(active_llm or 'google fallback').upper()}[/#e5e7eb]")
     if persona:
         t.add_row("Persona", f"[#e5e7eb]{persona}[/#e5e7eb]")
     if do_clone:
@@ -219,278 +270,344 @@ async def run(args) -> None:
     console.print()
 
     stages = []
-    with console.status("Processing..."):
-        # ── 1. Download ──────────────────────────────────────────────
-        console.info("Downloading media")
-        t0 = time.perf_counter()
-        events.emit("download", "start")
-        project = download_project(args.url, args.browser)
-        run_ts = int(time.time())
-        events.init(project.video_id, run_ts)
-        dt = time.perf_counter() - t0
-        stages.append(("Download", dt))
-        events.emit("download", "done", detail=f"{dt:.1f}s", video_id=project.video_id)
-
-        # Per-run temp dir: concurrent runs for different videos can't collide
-        run_tmp = TEMP_DIR / project.video_id
-        run_tmp.mkdir(parents=True, exist_ok=True)
-
-        # ── 1b. Pre-ASR Stem Split ───────────────────────────────────
-        speech_audio_path = project.audio_path
-        ambient_path = None
-        if keep_bg or quality == "studio":
-            console.info("Isolating vocal & ambient stems")
+    critic_stats = None
+    try:
+        with console.status("Processing..."):
+            # ── 1. Download ──────────────────────────────────────────
+            console.info("Downloading media")
             t0 = time.perf_counter()
-            events.emit("stems", "start")
-            speech_audio_path, ambient_path = isolate_stems(project.audio_path, project.project_dir, device=device)
+            events.emit("download", "start")
+            project = download_project(args.url, args.browser)
+            run_ts = int(time.time())
+            events.init(project.video_id, run_ts)
             dt = time.perf_counter() - t0
-            stages.append(("Stems", dt))
-            events.emit("stems", "done", detail=f"{dt:.1f}s")
+            stages.append(("Download", dt))
+            events.emit("download", "done", detail=f"{dt:.1f}s", video_id=project.video_id)
 
-        # ── 2. Transcribe ────────────────────────────────────────────
-        console.info(f"Transcribing ({model_name})")
-        t0 = time.perf_counter()
-        events.emit("transcribe", "start", detail=model_name)
+            # Per-run temp dir: concurrent runs for different videos can't collide
+            run_tmp = TEMP_DIR / project.video_id
+            run_tmp.mkdir(parents=True, exist_ok=True)
 
-        with gpu_stage("transcribe", device):
-            _, lang_detected = await _transcribe_cached(
-                project,
-                model_name,
-                device,
-                source_lang,
-                use_vad=not getattr(args, "no_vad", False),
-                audio_path=speech_audio_path,
-            )
+            # ── 1b. Pre-ASR Stem Split ───────────────────────────────
+            speech_audio_path = project.audio_path
+            ambient_path = None
+            if keep_bg or quality == "studio":
+                console.info("Isolating vocal & ambient stems")
+                t0 = time.perf_counter()
+                events.emit("stems", "start")
+                speech_audio_path, ambient_path = isolate_stems(project.audio_path, project.project_dir, device=device)
+                dt = time.perf_counter() - t0
+                stages.append(("Stems", dt))
+                events.emit("stems", "done", detail=f"{dt:.1f}s")
 
-        texts = [seg.source_text for seg in project.segments]
-        dt = time.perf_counter() - t0
-        stages.append(("Transcribe", dt))
-        events.emit("transcribe", "done", detail=f"{len(texts)} segments, lang={lang_detected}", progress_pct=100)
-
-        # ── 2b. Diarize ──────────────────────────────────────────────
-        n_detected_speakers = 1
-        speaker_genders: dict = {}
-        if not no_diarize and args.mode in ("dub", "both"):
-            console.info("Diarizing speakers")
+            # ── 2. Transcribe ────────────────────────────────────────
+            console.info(f"Transcribing ({model_name})")
             t0 = time.perf_counter()
-            events.emit("diarize", "start")
-            try:
-                from youtube_auto_dub.speakers import diarize, estimate_speaker_gender
+            events.emit("transcribe", "start", detail=model_name)
 
-                diarize(project.segments, speech_audio_path, n_speakers=n_speakers)
-                speaker_genders = estimate_speaker_gender(speech_audio_path, project.segments)
-                n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None}) or 1
-                console.success(f"Detected {n_detected_speakers} speaker(s)")
-                events.emit("diarize", "done", detail=f"{n_detected_speakers} speakers", n_speakers=n_detected_speakers)
-            except ImportError:
-                console.warning("resemblyzer not installed — skipping diarization (pip install resemblyzer)")
-                events.emit("diarize", "error", detail="resemblyzer not installed", recoverable=True)
-                no_diarize = True
+            with gpu_stage("transcribe", device):
+                _, lang_detected = await _transcribe_cached(
+                    project,
+                    model_name,
+                    device,
+                    source_lang,
+                    use_vad=not getattr(args, "no_vad", False),
+                    audio_path=speech_audio_path,
+                )
+
+            texts = [seg.source_text for seg in project.segments]
             dt = time.perf_counter() - t0
-            stages.append(("Diarize", dt))
+            stages.append(("Transcribe", dt))
+            events.emit("transcribe", "done", detail=f"{len(texts)} segments, lang={lang_detected}", progress_pct=100)
 
-        # ── 3. Translate ─────────────────────────────────────────────
-        console.info("Translating")
-        t0 = time.perf_counter()
-        events.emit("translate", "start")
+            # ── 2b. Diarize ──────────────────────────────────────────
+            n_detected_speakers = 1
+            speaker_genders: dict = {}
+            if not no_diarize and args.mode in ("dub", "both"):
+                console.info("Diarizing speakers")
+                t0 = time.perf_counter()
+                events.emit("diarize", "start")
+                try:
+                    from youtube_auto_dub.speakers import diarize, estimate_speaker_gender
 
-        async def translate_cached(target: str) -> list:
-            return await _translate_cached(project, texts, model_name, lang_detected, source_lang, target)
+                    diarize(project.segments, speech_audio_path, n_speakers=n_speakers)
+                    speaker_genders = estimate_speaker_gender(speech_audio_path, project.segments)
+                    n_detected_speakers = len({s.speaker for s in project.segments if s.speaker is not None}) or 1
+                    console.success(f"Detected {n_detected_speakers} speaker(s)")
+                    events.emit("diarize", "done", detail=f"{n_detected_speakers} speakers", n_speakers=n_detected_speakers)
+                except ImportError:
+                    console.warning("resemblyzer not installed — skipping diarization (pip install resemblyzer)")
+                    events.emit("diarize", "error", detail="resemblyzer not installed", recoverable=True)
+                    no_diarize = True
+                dt = time.perf_counter() - t0
+                stages.append(("Diarize", dt))
 
-        plan = _translation_plan(args.mode, lang_detected, sub_lang, dub_lang)
-
-        sub_out = dub_out = texts
-        if plan["need_sub"] and plan["need_dub"]:
-            sub_out, dub_out = await asyncio.gather(translate_cached(sub_lang), translate_cached(dub_lang))
-        elif plan["need_sub"]:
-            sub_out = await translate_cached(sub_lang)
-        elif plan["need_dub"]:
-            dub_out = await translate_cached(dub_lang)
-
-        if args.mode in ("sub", "both"):
-            if plan["sub_same"]:
-                console.step(f"Source == target ({sub_lang}), skipping")
-            for i, seg in enumerate(project.segments):
-                seg.translated_text_sub = sub_out[i].strip() or seg.source_text
-
-        if args.mode in ("dub", "both"):
-            if plan["dub_reuses_sub"]:
-                console.step("Reusing subtitle translation for dubbing")
-                dub_out = sub_out
-            elif plan["dub_same"]:
-                console.step(f"Source == target ({dub_lang}), skipping")
-            for i, seg in enumerate(project.segments):
-                seg.translated_text_dub = dub_out[i].strip() or seg.source_text
-            if quality == "studio":
-                from youtube_auto_dub.timing_fit import fit_dub_segments
-
-                n_fit = fit_dub_segments(project.segments, dub_lang)
-                if n_fit:
-                    console.step(f"Shortened {n_fit} dub line(s) to fit source timing")
-
-        console.success("Translation done")
-        dt = time.perf_counter() - t0
-        stages.append(("Translate", dt))
-        events.emit("translate", "done", detail=f"{dt:.1f}s", progress_pct=100)
-
-        # ── 4. Speech synthesis ───────────────────────────────────────
-        if args.mode in ("dub", "both"):
-            console.info(f"Synthesizing ({tts_engine})")
+            # ── 3. Translate ─────────────────────────────────────────
+            console.info("Translating")
             t0 = time.perf_counter()
-            events.emit("synthesize", "start", detail=tts_engine)
+            events.emit("translate", "start")
 
-            # Resolve voice source
-            sample = ref_txt = None
-            spk_refs: dict = {}
+            dub_brief: dict = {}
 
-            if tts_engine == "qwen" and (do_clone or quality == "studio"):
-                from youtube_auto_dub.speakers import extract_speaker_refs
-
-                spk_refs = extract_speaker_refs(
-                    project.segments, speech_audio_path, project.project_dir / "clone"
+            async def translate_cached(target: str, brief_out: dict | None = None) -> list:
+                return await _translate_cached(
+                    project,
+                    texts,
+                    model_name,
+                    lang_detected,
+                    source_lang,
+                    target,
+                    llm_client=llm_client,
+                    brief_out=brief_out,
                 )
-                if spk_refs:
-                    console.step(f"Speaker clones: {len(spk_refs)}")
-                srt_path = run_tmp / "ref.srt"
-                write_srt(project.segments, srt_path)
-                entries = read_srt(str(srt_path))
-                sample = auto_clone_voice(speech_audio_path, entries, project.project_dir / "clone")
 
-            if tts_engine == "qwen" and persona and not sample:
-                sample, ref_txt = resolve_persona(persona, dub_lang, device=qwen_device)
-                console.step(f"Persona: {persona}")
+            plan = _translation_plan(args.mode, lang_detected, sub_lang, dub_lang)
 
-            # Build per-speaker voice map (or single voice when no diarization)
-            spk_voice_map, base_voice = _resolve_voices(
-                no_diarize, tts_engine, project.segments, dub_lang, args.gender, speaker_genders=speaker_genders
-            )
-
-            sem = asyncio.Semaphore(TTS_CONCURRENCY)
-            tts_cache_dir = project.project_dir / "tts"
-            tts_cache_dir.mkdir(parents=True, exist_ok=True)
-            n_total = len(project.segments)
-
-            async def synth(i: int, seg: SubtitleSegment) -> None:
-                # Pick voice: per-speaker if diarized, else single voice
-                if spk_voice_map and seg.speaker is not None:
-                    voice = spk_voice_map.get(seg.speaker, list(spk_voice_map.values())[0])
-                else:
-                    voice = base_voice
-
-                clone_ref = spk_refs.get(seg.speaker if seg.speaker is not None else 0) or sample
-                seg.tts_audio_path = tts_cache_dir / tts_cache_key(
-                    tts_engine, voice or "", str(clone_ref or ""), seg.translated_text_dub
+            sub_out = dub_out = texts
+            if plan["need_sub"] and plan["need_dub"]:
+                sub_out, dub_out = await asyncio.gather(
+                    translate_cached(sub_lang),
+                    translate_cached(dub_lang, brief_out=dub_brief),
                 )
-                if seg.tts_audio_path.exists() and seg.tts_audio_path.stat().st_size >= VOICE_MIN_FILE_SIZE:
-                    console.step(f"TTS cache hit seg {i}")
-                    events.emit("synthesize", "progress", detail=f"seg {i} cached",
-                                progress_pct=round((i + 1) / n_total * 100, 1),
-                                segment=i, speaker=seg.speaker)
-                    return
-                dest = run_tmp / f"tts_{i}.wav"
-                async with sem:
-                    if tts_engine == "qwen":
-                        await speak_qwen(
-                            seg.translated_text_dub,
-                            dest,
-                            voice_sample=Path(clone_ref) if clone_ref else None,
-                            ref_text=ref_txt,
-                            language=dub_lang,
-                            device=qwen_device,
-                        )
+            elif plan["need_sub"]:
+                sub_out = await translate_cached(sub_lang, brief_out=dub_brief if plan["dub_reuses_sub"] else None)
+            elif plan["need_dub"]:
+                dub_out = await translate_cached(dub_lang, brief_out=dub_brief)
+
+            if args.mode in ("sub", "both"):
+                if plan["sub_same"]:
+                    console.step(f"Source == target ({sub_lang}), skipping")
+                for i, seg in enumerate(project.segments):
+                    seg.translated_text_sub = sub_out[i].strip() or seg.source_text
+
+            if args.mode in ("dub", "both"):
+                if plan["dub_reuses_sub"]:
+                    console.step("Reusing subtitle translation for dubbing")
+                    dub_out = sub_out
+                elif plan["dub_same"]:
+                    console.step(f"Source == target ({dub_lang}), skipping")
+                for i, seg in enumerate(project.segments):
+                    seg.translated_text_dub = dub_out[i].strip() or seg.source_text
+                # Only fall back to hard truncation when no LLM is available for the Isochrony Critic
+                if quality == "studio" and not active_llm:
+                    from youtube_auto_dub.timing_fit import fit_dub_segments
+
+                    n_fit = fit_dub_segments(project.segments, dub_lang)
+                    if n_fit:
+                        console.step(f"Shortened {n_fit} dub line(s) to fit source timing")
+
+            console.success("Translation done")
+            dt = time.perf_counter() - t0
+            stages.append(("Translate", dt))
+            events.emit("translate", "done", detail=f"{dt:.1f}s", progress_pct=100)
+
+            # ── 4. Speech synthesis ───────────────────────────────────
+            if args.mode in ("dub", "both"):
+                console.info(f"Synthesizing ({tts_engine})")
+                t0 = time.perf_counter()
+                events.emit("synthesize", "start", detail=tts_engine)
+
+                sample = ref_txt = None
+                spk_refs: dict = {}
+
+                if tts_engine == "qwen" and (do_clone or quality == "studio"):
+                    from youtube_auto_dub.speakers import extract_speaker_refs
+
+                    spk_refs = extract_speaker_refs(
+                        project.segments, speech_audio_path, project.project_dir / "clone"
+                    )
+                    if spk_refs:
+                        console.step(f"Speaker clones: {len(spk_refs)}")
+                    srt_path = run_tmp / "ref.srt"
+                    write_srt(project.segments, srt_path)
+                    entries = read_srt(str(srt_path))
+                    sample = auto_clone_voice(speech_audio_path, entries, project.project_dir / "clone")
+
+                if tts_engine == "qwen" and persona and not sample:
+                    sample, ref_txt = resolve_persona(persona, dub_lang, device=qwen_device)
+                    console.step(f"Persona: {persona}")
+
+                spk_voice_map, base_voice = _resolve_voices(
+                    no_diarize, tts_engine, project.segments, dub_lang, args.gender, speaker_genders=speaker_genders
+                )
+
+                sem = asyncio.Semaphore(TTS_CONCURRENCY)
+                tts_cache_dir = project.project_dir / "tts"
+                tts_cache_dir.mkdir(parents=True, exist_ok=True)
+                n_total = len(project.segments)
+
+                async def synth_one(i: int, seg: SubtitleSegment, emit_progress: bool = True) -> Path:
+                    if spk_voice_map and seg.speaker is not None:
+                        voice = spk_voice_map.get(seg.speaker, list(spk_voice_map.values())[0])
                     else:
-                        await speak_edge(seg.translated_text_dub, voice, dest)
-                shutil.move(str(dest), str(seg.tts_audio_path))
-                events.emit("synthesize", "progress", detail=f"seg {i} done",
+                        voice = base_voice
+
+                    clone_ref = spk_refs.get(seg.speaker if seg.speaker is not None else 0) or sample
+                    cache_path = tts_cache_dir / tts_cache_key(
+                        tts_engine, voice or "", str(clone_ref or ""), seg.translated_text_dub
+                    )
+                    seg.tts_audio_path = cache_path
+                    if cache_path.exists() and cache_path.stat().st_size >= VOICE_MIN_FILE_SIZE:
+                        if emit_progress:
+                            console.step(f"TTS cache hit seg {i}")
+                            events.emit(
+                                "synthesize",
+                                "progress",
+                                detail=f"seg {i} cached",
+                                progress_pct=round((i + 1) / n_total * 100, 1),
+                                segment=i,
+                                speaker=seg.speaker,
+                            )
+                        return cache_path
+                    dest = run_tmp / f"tts_{i}.wav"
+                    async with sem:
+                        if tts_engine == "qwen":
+                            await speak_qwen(
+                                seg.translated_text_dub,
+                                dest,
+                                voice_sample=Path(clone_ref) if clone_ref else None,
+                                ref_text=ref_txt,
+                                language=dub_lang,
+                                device=qwen_device,
+                            )
+                        else:
+                            await speak_edge(seg.translated_text_dub, voice, dest)
+                    shutil.move(str(dest), str(cache_path))
+                    if emit_progress:
+                        events.emit(
+                            "synthesize",
+                            "progress",
+                            detail=f"seg {i} done",
                             progress_pct=round((i + 1) / n_total * 100, 1),
-                            segment=i, speaker=seg.speaker)
+                            segment=i,
+                            speaker=seg.speaker,
+                        )
+                    return cache_path
 
-            results = await asyncio.gather(
-                *[synth(i, seg) for i, seg in enumerate(project.segments)],
-                return_exceptions=True,
+                with gpu_stage("tts", qwen_device if tts_engine == "qwen" else "cpu"):
+                    results = await asyncio.gather(
+                        *[synth_one(i, seg) for i, seg in enumerate(project.segments)],
+                        return_exceptions=True,
+                    )
+                    for i, seg in enumerate(project.segments):
+                        if isinstance(results[i], BaseException):
+                            seg.tts_audio_path = None
+                    n_failed = sum(1 for r in results if isinstance(r, BaseException))
+                    if n_failed:
+                        console.warning(f"{n_failed} segment(s) failed TTS and were skipped")
+                    dt = time.perf_counter() - t0
+                    stages.append(("Synthesize", dt))
+                    events.emit("synthesize", "done", detail=f"{n_total - n_failed}/{n_total} segments", progress_pct=100)
+
+                    # ── 4b. Isochrony Critic Loop ─────────────────────
+                    src_dur = (
+                        float(project.metadata.duration)
+                        if project.metadata and project.metadata.duration
+                        else probe_duration(project.video_path)
+                    )
+                    if active_llm and use_tempo and not plan["dub_same"]:
+                        console.info("Running Isochrony Critic")
+                        t0 = time.perf_counter()
+                        events.emit("critic", "start", detail=active_llm)
+                        if not dub_brief:
+                            dub_brief = await _brief_cached(
+                                project, llm_client, texts, source_lang or lang_detected or "auto", dub_lang
+                            )
+
+                        async def _critic_synth(idx: int, seg: SubtitleSegment) -> Path | None:
+                            return await synth_one(idx, seg, emit_progress=False)
+
+                        critic_stats = await run_isochrony_critic(
+                            project.segments,
+                            source_duration=src_dur,
+                            llm_client=llm_client,
+                            brief=dub_brief,
+                            target_lang=dub_lang,
+                            synth_fn=_critic_synth,
+                        )
+                        dt = time.perf_counter() - t0
+                        stages.append(("Critic", dt))
+                        console.success(
+                            f"Critic: {critic_stats.improved}/{critic_stats.outliers_initial} outlier(s) synced"
+                        )
+                        events.emit(
+                            "critic",
+                            "done",
+                            detail=(
+                                f"{critic_stats.improved} improved, "
+                                f"err {critic_stats.mean_abs_err_before:.2f}->{critic_stats.mean_abs_err_after:.2f}"
+                            ),
+                        )
+
+                # ── 5. Assemble & finalise ────────────────────────────
+                project.dub_audio_path = run_tmp / "dub_final.wav"
+                t0 = time.perf_counter()
+                events.emit("assemble", "start")
+
+                if use_tempo:
+                    raw_mix = run_tmp / "dub_raw.wav"
+                    align_segments(build_align_info(project.segments), src_dur, raw_mix)
+                    finalize_audio(
+                        raw_mix,
+                        project.audio_path,
+                        project.dub_audio_path,
+                        match_loudness=True,
+                        mix_ambient=keep_bg,
+                        ambient_gain=AUDIO_DEFAULT_AMBIENT_GAIN if keep_bg else 0.0,
+                        ambient_path=ambient_path,
+                        device=device,
+                    )
+                else:
+                    overlay_dub(project.audio_path, project.segments, project.dub_audio_path)
+
+                console.success("Dubbing complete")
+                dt = time.perf_counter() - t0
+                stages.append(("Assemble", dt))
+                events.emit("assemble", "done", detail=f"{dt:.1f}s")
+
+            # ── 6. Subtitles ──────────────────────────────────────────
+            if args.mode in ("sub", "both"):
+                console.info("Writing subtitles")
+                t0 = time.perf_counter()
+                events.emit("subtitles", "start")
+                project.subtitle_path = run_tmp / "subtitles.srt"
+                write_srt(project.segments, project.subtitle_path, show_speaker=show_speaker_srt)
+                console.success("Subtitles saved")
+                dt = time.perf_counter() - t0
+                stages.append(("Subtitles", dt))
+                events.emit("subtitles", "done")
+
+            # ── 7. Render ─────────────────────────────────────────────
+            console.info("Rendering video")
+            t0 = time.perf_counter()
+            events.emit("render", "start")
+            info = f"L-{base_lang}"
+            if args.lang_sub:
+                info += f"_S-{sub_lang}"
+            if args.lang_dub:
+                info += f"_D-{dub_lang}"
+            out = out_root / f"Output_{args.mode}_{info}_{project.video_id}.mp4"
+
+            render_video(
+                video_path=project.video_path,
+                subtitle_path=project.subtitle_path if args.mode in ("sub", "both") else None,
+                dub_audio_path=project.dub_audio_path if args.mode in ("dub", "both") else None,
+                output_path=out,
             )
-            for i, seg in enumerate(project.segments):
-                if isinstance(results[i], BaseException):
-                    seg.tts_audio_path = None
-            n_failed = sum(1 for r in results if isinstance(r, BaseException))
-            if n_failed:
-                console.warning(f"{n_failed} segment(s) failed TTS and were skipped")
+            if getattr(args, "lip_sync", False) and project.dub_audio_path:
+                from youtube_auto_dub.lip_sync import try_lip_sync
+
+                lips = out.with_name(out.stem + "_lipsync.mp4")
+                synced = try_lip_sync(project.video_path, project.dub_audio_path, lips)
+                if synced:
+                    out = synced
+                    console.success("Lip-sync rendered")
+            console.success("Video rendered")
             dt = time.perf_counter() - t0
-            stages.append(("Synthesize", dt))
-            events.emit("synthesize", "done", detail=f"{n_total - n_failed}/{n_total} segments", progress_pct=100)
-
-            # ── 5. Assemble & finalise ────────────────────────────────
-            project.dub_audio_path = run_tmp / "dub_final.wav"
-            t0 = time.perf_counter()
-            events.emit("assemble", "start")
-
-            if use_tempo:
-                src_dur = (
-                    float(project.metadata.duration)
-                    if project.metadata and project.metadata.duration
-                    else probe_duration(project.video_path)
-                )
-                raw_mix = run_tmp / "dub_raw.wav"
-                align_segments(build_align_info(project.segments), src_dur, raw_mix)
-                finalize_audio(
-                    raw_mix,
-                    project.audio_path,
-                    project.dub_audio_path,
-                    match_loudness=True,
-                    mix_ambient=keep_bg,
-                    ambient_gain=AUDIO_DEFAULT_AMBIENT_GAIN if keep_bg else 0.0,
-                    ambient_path=ambient_path,
-                    device=device,
-                )
-            else:
-                overlay_dub(project.audio_path, project.segments, project.dub_audio_path)
-
-            console.success("Dubbing complete")
-            dt = time.perf_counter() - t0
-            stages.append(("Assemble", dt))
-            events.emit("assemble", "done", detail=f"{dt:.1f}s")
-
-        # ── 6. Subtitles ──────────────────────────────────────────────
-        if args.mode in ("sub", "both"):
-            console.info("Writing subtitles")
-            t0 = time.perf_counter()
-            events.emit("subtitles", "start")
-            project.subtitle_path = run_tmp / "subtitles.srt"
-            write_srt(project.segments, project.subtitle_path, show_speaker=show_speaker_srt)
-            console.success("Subtitles saved")
-            dt = time.perf_counter() - t0
-            stages.append(("Subtitles", dt))
-            events.emit("subtitles", "done")
-
-        # ── 7. Render ─────────────────────────────────────────────────
-        console.info("Rendering video")
-        t0 = time.perf_counter()
-        events.emit("render", "start")
-        info = f"L-{base_lang}"
-        if args.lang_sub:
-            info += f"_S-{sub_lang}"
-        if args.lang_dub:
-            info += f"_D-{dub_lang}"
-        out = out_root / f"Output_{args.mode}_{info}_{project.video_id}.mp4"
-
-        render_video(
-            video_path=project.video_path,
-            subtitle_path=project.subtitle_path if args.mode in ("sub", "both") else None,
-            dub_audio_path=project.dub_audio_path if args.mode in ("dub", "both") else None,
-            output_path=out,
-        )
-        if getattr(args, "lip_sync", False) and project.dub_audio_path:
-            from youtube_auto_dub.lip_sync import try_lip_sync
-
-            lips = out.with_name(out.stem + "_lipsync.mp4")
-            synced = try_lip_sync(project.video_path, project.dub_audio_path, lips)
-            if synced:
-                out = synced
-                console.success("Lip-sync rendered")
-        console.success("Video rendered")
-        dt = time.perf_counter() - t0
-        stages.append(("Render", dt))
-        events.emit("render", "done", detail=str(out.name), output=str(out.resolve()))
+            stages.append(("Render", dt))
+            events.emit("render", "done", detail=str(out.name), output=str(out.resolve()))
+    finally:
+        await llm_client.close()
 
     console.print()
     if stages:
@@ -514,4 +631,5 @@ async def run(args) -> None:
         n_speakers=n_detected_speakers,
         output_path=out,
         run_id=events.current_run_id() or project.video_id,
+        critic_stats=critic_stats.to_dict() if critic_stats else None,
     )

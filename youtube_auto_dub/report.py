@@ -21,6 +21,7 @@ def write(
     n_speakers: int,
     output_path: Path,
     run_id: str,
+    critic_stats: Optional[dict] = None,
 ) -> Path:
     """Write reports/<video_id>.json and .md. Returns the JSON path."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -41,6 +42,8 @@ def write(
         "n_speakers": n_speakers,
         "output": str(output_path.resolve()),
     }
+    if critic_stats is not None:
+        data["critic"] = critic_stats
 
     json_path = REPORTS_DIR / f"{video_id}.json"
     json_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -68,6 +71,19 @@ def write(
         md_lines.append(f"| {name} | {dt:.1f}s |")
     md_lines += [
         f"| **TOTAL** | **{total_s:.1f}s** |",
+    ]
+    if critic_stats:
+        md_lines += [
+            "",
+            "## Isochrony Critic",
+            "",
+            "| Metric | Value |",
+            "|---|---|",
+            f"| Outliers (before -> after) | {critic_stats.get('outliers_initial', 0)} -> {critic_stats.get('outliers_final', 0)} |",
+            f"| Rewritten / Improved | {critic_stats.get('rewritten', 0)} / {critic_stats.get('improved', 0)} |",
+            f"| Mean abs timing error | {critic_stats.get('mean_abs_err_before', 0.0)} -> {critic_stats.get('mean_abs_err_after', 0.0)} |",
+        ]
+    md_lines += [
         "",
         f"Generated: {data['generated_at']}",
     ]

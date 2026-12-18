@@ -135,3 +135,81 @@ class TestApplyQualityPreset:
         args = self._args(quality="studio", tts_engine="qwen")
         apply_quality_preset(args, cuda=False)
         assert args.auto_clone is True
+
+
+class TestTranslateCachedFallback:
+    def test_translate_cached_falls_back_to_google_when_llm_fails(self, monkeypatch, tmp_path):
+        import asyncio
+
+        import youtube_auto_dub.pipeline as pipe
+
+        class FakeProject:
+            segments = [SubtitleSegment(start=0.0, end=2.0, source_text="Hello")]
+            metadata = None
+
+            def load_cache(self, key):
+                return None
+
+            def save_cache(self, key, data):
+                pass
+
+        class FailingLLM:
+            async def detect_backend(self):
+                return "ollama"
+
+            async def build_translation_brief(self, *a, **k):
+                return {}
+
+            async def translate_segments(self, *a, **k):
+                raise RuntimeError("boom")
+
+        class FakeGoogle:
+            async def translate_batch(self, texts, source="auto", target="es"):
+                return ["Hola"]
+
+            async def close(self):
+                pass
+
+        monkeypatch.setattr(pipe, "GoogleTranslator", FakeGoogle)
+        out = asyncio.run(
+            pipe._translate_cached(
+                FakeProject(),
+                ["Hello"],
+                "base",
+                "en",
+                None,
+                "es",
+                llm_client=FailingLLM(),
+            )
+        )
+        assert out == ["Hola"]
+
+
+class TestReportCriticStats:
+    def test_report_writes_critic_stats(self, monkeypatch, tmp_path):
+        import json
+
+        import youtube_auto_dub.report as rep
+
+        monkeypatch.setattr(rep, "REPORTS_DIR", tmp_path)
+        out_mp4 = tmp_path / "out.mp4"
+        out_mp4.write_bytes(b"mp4")
+        critic = {"checked": 5, "outliers_initial": 2, "rewritten": 2, "improved": 2, "outliers_final": 0}
+        jpath = rep.write(
+            video_id="vid123",
+            url="https://youtube.com/watch?v=vid123",
+            mode="both",
+            sub_lang="es",
+            dub_lang="es",
+            source_lang="en",
+            stages=[("Download", 1.0)],
+            n_segments=5,
+            n_speakers=1,
+            output_path=out_mp4,
+            run_id="vid123_1",
+            critic_stats=critic,
+        )
+        data = json.loads(jpath.read_text(encoding="utf-8"))
+        assert data["critic"]["improved"] == 2
+        md_text = (tmp_path / "vid123.md").read_text(encoding="utf-8")
+        assert "Isochrony Critic" in md_text
