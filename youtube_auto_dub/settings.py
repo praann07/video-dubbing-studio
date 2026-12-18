@@ -9,6 +9,25 @@ from typing import Any, Dict, List, Optional, Tuple
 # ── Environment-backed paths ──────────────────────────────────────────────
 
 _BASE = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv(env_path: Path) -> None:
+    """Load simple KEY=VALUE lines from .env without overriding already-set env vars."""
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k:
+            os.environ.setdefault(k, v)
+
+
+_load_dotenv(_BASE / ".env")
+
 CACHE_DIR = Path(os.environ.get("YAD_CACHE_DIR", _BASE / ".cache")).resolve()
 OUTPUT_DIR = Path(os.environ.get("YAD_OUTPUT_DIR", _BASE / "output")).resolve()
 TEMP_DIR = Path(os.environ.get("YAD_TEMP_DIR", _BASE / "temp")).resolve()
@@ -133,6 +152,7 @@ TRANSLATE_RETRY_DELAY = float(os.environ.get("YAD_TRANSLATE_RETRY_DELAY", "2.0")
 LLM_DEFAULT_BACKEND = os.environ.get("YAD_LLM_BACKEND", "auto")
 LLM_GEMINI_MODEL = os.environ.get("YAD_GEMINI_MODEL", "gemini-2.5-flash")
 LLM_GROQ_MODEL = os.environ.get("YAD_GROQ_MODEL", "llama-3.3-70b-versatile")
+LLM_XAI_MODEL = os.environ.get("YAD_XAI_MODEL", "grok-3-mini")
 LLM_OLLAMA_URL = os.environ.get("YAD_OLLAMA_URL", "http://127.0.0.1:11434")
 LLM_OLLAMA_MODEL = os.environ.get("YAD_OLLAMA_MODEL", "")
 LLM_TIMEOUT = int(os.environ.get("YAD_LLM_TIMEOUT", "60"))

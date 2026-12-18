@@ -61,7 +61,7 @@ def _parser() -> argparse.ArgumentParser:
     eng.add_argument("--voice-clone", action="store_true", dest="auto_clone", help="Auto-clone voice from source audio (Qwen3-TTS only)")
     eng.add_argument(
         "--llm-backend",
-        choices=["auto", "gemini", "groq", "ollama", "none"],
+        choices=["auto", "gemini", "xai", "groq", "ollama", "none"],
         default=LLM_DEFAULT_BACKEND,
         help="LLM backend for context translation + critic loop (default: auto)",
     )

@@ -177,7 +177,8 @@ export default function LiveRun({ onRunComplete }) {
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, color: '#94a3b8' }}>
             LLM Critic
             <select value={llmBackend} onChange={e => setLlmBackend(e.target.value)} style={inputStyle}>
-              <option value="auto">Auto (Gemini/Groq/Ollama)</option>
+              <option value="auto">Auto (Gemini/Grok/Groq/Ollama)</option>
+              <option value="xai">xAI Grok</option>
               <option value="gemini">Gemini</option>
               <option value="groq">Groq</option>
               <option value="ollama">Ollama (Local)</option>

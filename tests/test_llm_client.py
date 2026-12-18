@@ -19,11 +19,16 @@ def test_extract_json_handles_markdown_fences():
 @pytest.mark.asyncio
 async def test_detect_backend_priority(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    monkeypatch.setenv("XAI_API_KEY", "xai-key")
     monkeypatch.setenv("GROQ_API_KEY", "groq-key")
     async with LLMClient("auto") as client:
         assert await client.detect_backend() == "gemini"
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    async with LLMClient("auto") as client:
+        assert await client.detect_backend() == "xai"
+
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
     async with LLMClient("auto") as client:
         assert await client.detect_backend() == "groq"
 
@@ -39,10 +44,23 @@ async def test_detect_backend_priority(monkeypatch):
 @pytest.mark.asyncio
 async def test_detect_backend_returns_none_when_nothing_available(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     async with LLMClient("auto") as client:
         client.client.get = AsyncMock(side_effect=httpx.ConnectError("refused"))
         assert await client.detect_backend() is None
+
+
+def test_load_dotenv_sets_missing_env_vars(monkeypatch, tmp_path):
+    from youtube_auto_dub.settings import _load_dotenv
+
+    monkeypatch.delenv("YAD_TEST_DOTENV_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text('# comment\nYAD_TEST_DOTENV_KEY="hello"\n', encoding="utf-8")
+    _load_dotenv(env_file)
+    import os
+
+    assert os.environ.get("YAD_TEST_DOTENV_KEY") == "hello"
 
 
 @pytest.mark.asyncio

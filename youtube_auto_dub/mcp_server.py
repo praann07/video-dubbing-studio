@@ -50,7 +50,11 @@ _TOOLS = [
                 "mode": {"type": "string", "enum": ["sub", "dub", "both"], "default": "both"},
                 "quality": {"type": "string", "enum": ["fast", "studio"], "default": "studio"},
                 "tts_engine": {"type": "string", "enum": ["edge", "qwen"], "default": DEFAULT_TTS_ENGINE},
-                "llm_backend": {"type": "string", "enum": ["auto", "gemini", "groq", "ollama", "none"], "default": LLM_DEFAULT_BACKEND},
+                "llm_backend": {
+                    "type": "string",
+                    "enum": ["auto", "gemini", "xai", "groq", "ollama", "none"],
+                    "default": LLM_DEFAULT_BACKEND,
+                },
                 "preserve_bg": {"type": "boolean", "default": True},
                 "lip_sync": {"type": "boolean", "default": False},
             },

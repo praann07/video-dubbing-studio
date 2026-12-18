@@ -15,6 +15,7 @@ from youtube_auto_dub.settings import (
     LLM_OLLAMA_MODEL,
     LLM_OLLAMA_URL,
     LLM_TIMEOUT,
+    LLM_XAI_MODEL,
     SPEECH_BUDGET_SLACK,
     SPEECH_CHARS_PER_SEC,
 )
@@ -48,7 +49,7 @@ def _extract_json(raw: str) -> Any:
 
 
 class LLMClient:
-    """Zero-paid-key async LLM client: Gemini free tier -> Groq free tier -> local Ollama."""
+    """Async LLM client: Gemini -> xAI Grok -> Groq -> local Ollama."""
 
     def __init__(self, backend: str = LLM_DEFAULT_BACKEND, timeout: int = LLM_TIMEOUT):
         self.backend = (backend or "auto").lower()
@@ -94,6 +95,12 @@ class LLMClient:
         if self.backend == "gemini":
             return None
 
+        if self.backend in ("xai", "grok", "auto") and os.environ.get("XAI_API_KEY"):
+            self._resolved_backend = "xai"
+            return "xai"
+        if self.backend in ("xai", "grok"):
+            return None
+
         if self.backend in ("groq", "auto") and os.environ.get("GROQ_API_KEY"):
             self._resolved_backend = "groq"
             return "groq"
@@ -126,11 +133,9 @@ class LLMClient:
         except (KeyError, IndexError) as exc:
             raise LLMTranslationError(f"Unexpected Gemini payload: {exc}") from exc
 
-    async def _call_groq(self, system: str, user: str) -> str:
-        key = os.environ.get("GROQ_API_KEY", "")
-        url = "https://api.groq.com/openai/v1/chat/completions"
+    async def _call_openai_compat(self, provider: str, url: str, key: str, model: str, system: str, user: str) -> str:
         payload = {
-            "model": LLM_GROQ_MODEL,
+            "model": model,
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -140,12 +145,32 @@ class LLMClient:
         }
         resp = await self.client.post(url, headers={"Authorization": f"Bearer {key}"}, json=payload)
         if resp.status_code != 200:
-            raise LLMTranslationError(f"Groq HTTP {resp.status_code}: {resp.text[:250]}")
+            raise LLMTranslationError(f"{provider} HTTP {resp.status_code}: {resp.text[:250]}")
         data = resp.json()
         try:
             return data["choices"][0]["message"]["content"]
         except (KeyError, IndexError) as exc:
-            raise LLMTranslationError(f"Unexpected Groq payload: {exc}") from exc
+            raise LLMTranslationError(f"Unexpected {provider} payload: {exc}") from exc
+
+    async def _call_xai(self, system: str, user: str) -> str:
+        return await self._call_openai_compat(
+            "xAI",
+            "https://api.x.ai/v1/chat/completions",
+            os.environ.get("XAI_API_KEY", ""),
+            LLM_XAI_MODEL,
+            system,
+            user,
+        )
+
+    async def _call_groq(self, system: str, user: str) -> str:
+        return await self._call_openai_compat(
+            "Groq",
+            "https://api.groq.com/openai/v1/chat/completions",
+            os.environ.get("GROQ_API_KEY", ""),
+            LLM_GROQ_MODEL,
+            system,
+            user,
+        )
 
     async def _call_ollama(self, system: str, user: str) -> str:
         url = f"{LLM_OLLAMA_URL.rstrip('/')}/api/chat"
@@ -174,6 +199,8 @@ class LLMClient:
             raise LLMTranslationError("No LLM backend available")
         if backend == "gemini":
             raw = await self._call_gemini(system, user)
+        elif backend == "xai":
+            raw = await self._call_xai(system, user)
         elif backend == "groq":
             raw = await self._call_groq(system, user)
         else:

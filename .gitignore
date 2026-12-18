@@ -11,3 +11,6 @@ dashboard/frontend/dist/
 .vscode/
 .venv-lipsync/
 vendor/
+.env
+.env.*
+!.env.example
