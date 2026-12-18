@@ -10,7 +10,7 @@ import time
 from youtube_auto_dub import __version__
 from youtube_auto_dub.console_ui import console
 from youtube_auto_dub.pipeline import run
-from youtube_auto_dub.settings import DEFAULT_GENDER, DEFAULT_TTS_ENGINE, TEMP_DIR
+from youtube_auto_dub.settings import DEFAULT_GENDER, DEFAULT_TTS_ENGINE, LLM_DEFAULT_BACKEND, TEMP_DIR
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -59,6 +59,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     eng.add_argument("--voice", dest="voice_theme", help="Voice persona for Qwen3-TTS: narrator-m, young-f, etc.")
     eng.add_argument("--voice-clone", action="store_true", dest="auto_clone", help="Auto-clone voice from source audio (Qwen3-TTS only)")
+    eng.add_argument(
+        "--llm-backend",
+        choices=["auto", "gemini", "groq", "ollama", "none"],
+        default=LLM_DEFAULT_BACKEND,
+        help="LLM backend for context translation + critic loop (default: auto)",
+    )
 
     # ── Processing ────────────────────────────────────────────────────
     proc = p.add_argument_group("Processing")
