@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>youtube-auto-dub — Pipeline Flow</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#0b0d10;--panel:#11141a;--rule:#232832;--txt:#d7dce5;--dim:#7c8594;
+  --local:#6fbf8e;--key:#e0a84a;--svc:#6fa8dc;
+  --mono:ui-monospace,"Cascadia Mono","Cascadia Code",Consolas,Menlo,monospace;--sans:"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 var(--sans);display:flex;flex-direction:column;overflow:hidden}
+:focus-visible{outline:2px solid var(--key);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;padding:14px 22px;border-bottom:1px solid var(--rule)}
+h1{margin:0;font:600 15px var(--mono)}h1 span{color:var(--dim);font-weight:400}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font:12px var(--mono);color:var(--dim)}
+.legend b{display:inline-block;width:10px;height:10px;margin-right:7px;vertical-align:-1px}
+.tools{margin-left:auto;display:flex;gap:6px}
+.tools button{background:var(--panel);color:var(--txt);border:1px solid var(--rule);font:12px var(--mono);padding:5px 11px;cursor:pointer}
+.tools button:hover{border-color:var(--dim)}
+main{flex:1;display:flex;min-height:0}
+#scroller{flex:1;overflow:auto;position:relative}
+#canvas{position:relative;transform-origin:0 0;padding:34px 40px 60px;width:max-content;min-width:100%}
+#grid{display:grid;grid-template-columns:repeat(4,290px);gap:62px 56px;position:relative;z-index:1}
+svg#wires{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;overflow:visible}
+svg path{fill:none;stroke:#4a5362;stroke-width:1.6}
+.node{background:var(--panel);border:1px solid var(--rule);border-left:3px solid var(--c);padding:12px 14px 13px;cursor:pointer;text-align:left;color:inherit;font:inherit;width:100%;display:block}
+.node:hover,.node.sel{border-color:var(--c);background:#151a22}
+.node.local{--c:var(--local)}.node.key{--c:var(--key)}.node.svc{--c:var(--svc)}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.idx{font:11px var(--mono);color:var(--dim)}.tag{font:10px var(--mono);letter-spacing:.07em;color:var(--c);text-transform:uppercase}
+.nm{font:600 15px var(--mono);margin:5px 0 3px}.file{font:12px var(--mono);color:var(--c)}
+.tool{font:12px var(--mono);color:var(--dim);margin-top:2px}
+.io{font-size:12.5px;color:#b4bcc9;margin-top:8px;padding-top:8px;border-top:1px solid var(--rule)}
+.env{display:inline-block;margin:8px 5px 0 0;font:11px var(--mono);color:var(--key);border:1px solid #5b4a26;padding:1px 7px}
+aside{width:0;overflow:hidden;border-left:1px solid var(--rule);background:var(--panel);transition:width .18s}
+aside.open{width:min(440px,92vw)}
+.pane{width:min(440px,92vw);padding:20px 22px 40px;overflow:auto;height:100%}
+.pane h2{margin:0 0 2px;font:600 17px var(--mono)}.pane .file{margin-bottom:4px}
+.pane h3{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--dim);margin:22px 0 7px}
+.pane ul{margin:0;padding-left:18px}.pane li{margin:3px 0;font-size:13.5px}
+.pane code{font:12.5px var(--mono);color:#e5c07b}
+.close{float:right;background:none;border:1px solid var(--rule);color:var(--dim);font:12px var(--mono);padding:3px 9px;cursor:pointer}
+.note{font-size:12px;color:var(--dim);margin-top:26px;border-top:1px solid var(--rule);padding-top:12px}
+@media(prefers-reduced-motion:reduce){aside{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>youtube-auto-dub <span>/ pipeline flow</span></h1>
+  <div class="legend">
+    <span><b style="background:var(--local)"></b>Local (offline)</span>
+    <span><b style="background:var(--key)"></b>External API — key required</span>
+    <span><b style="background:var(--svc)"></b>External service — no key</span>
+  </div>
+  <div class="tools"><button id="zo" aria-label="Zoom out">−</button><button id="zr" aria-label="Reset zoom">100%</button><button id="zi" aria-label="Zoom in">+</button></div>
+</header>
+<main>
+  <div id="scroller"><div id="canvas"><svg id="wires"><defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5362" stroke="none"/></marker></defs></svg><div id="grid"></div></div></div>
+  <aside id="side" aria-live="polite"></aside>
+</main>
+<script>
+// Secrets are never shown: only the NAME of each environment variable (set in .env, which is gitignored).
+const T={local:"Local",key:"API key",svc:"Service, no key"};
+const N=[
+{id:"dl",name:"Download",type:"svc",file:"downloader.py",tool:"yt-dlp + FFmpeg",io:"YouTube URL → .mp4 + 16 kHz mono .wav",
+ fn:["download_project() — fetch media, sanitize video id, extract audio","probe_duration() in audio_processing.py — real length via ffprobe"],
+ fmt:{in:"YouTube URL (str)",out:"<code>.cache/&lt;id&gt;/&lt;id&gt;.mp4</code>, <code>&lt;id&gt;.wav</code>, video metadata"},
+ ext:["YouTube (via yt-dlp) — no key"],fb:["Retries with backoff","<code>-b BROWSER</code> uses browser cookies for age/login-gated videos","Failure points: private/removed video, yt-dlp breaking after a YouTube change (update yt-dlp)"]},
+{id:"stem",name:"Stem split",type:"local",file:"audio_processing.py",tool:"Demucs (optional) / HPSS",io:"audio → vocals + background stems",
+ fn:["isolate_stems() — separate speech from music/ambience","duck_ambient() — used later when mixing"],
+ fmt:{in:"16 kHz mono WAV",out:"<code>_vocals.wav</code>, <code>_no_vocals.wav</code> cached in .cache"},
+ ext:["Local model: Demucs (downloaded once)"],fb:["Falls back to librosa HPSS when Demucs is not installed","Only runs when background preservation is requested (<code>--bg-music</code>)"]},
+{id:"asr",name:"Transcribe",type:"svc",file:"transcription.py",tool:"faster-whisper (CTranslate2)",io:"WAV → timed source-language text",
+ fn:["transcribe() — VAD clips → batched inference → word timestamps","build_hint() — metadata prompt to condition the model"],
+ fmt:{in:"WAV path, model name (<code>--model</code>)",out:"segments: <code>{start, end, text}</code> → <code>segments_&lt;model&gt;.json</code>"},
+ ext:["Model weights fetched from Hugging Face hub on first use — no key","Runs locally on GPU/CPU afterwards"],fb:["Confidence gates drop music and hallucinations","<code>--no-vad</code> disables VAD","CUDA unusable → falls back to CPU (vram.py <code>select_device</code>)"]},
+{id:"seg",name:"Segment",type:"local",file:"subtitles.py · audio_processing.py",tool:"pure Python",io:"raw segments → subtitle-sized chunks",
+ fn:["refine_segments() — split long Whisper segments at word gaps","group_segments() — merge to ≤10 s / ≤84 chars"],
+ fmt:{in:"Whisper segments with word timestamps",out:"grouped segments list"},
+ ext:["None"],fb:["Deterministic; no external failure points"]},
+{id:"dia",name:"Diarize",type:"local",file:"speakers.py",tool:"resemblyzer + F0 pitch",io:"audio + segments → speaker id & gender per segment",
+ fn:["diarize() — cluster speaker embeddings","estimate_speaker_gender() — F0-based gender","speaker_voices() / get_speaker_voice() — map speaker → TTS voice"],
+ fmt:{in:"WAV + segments",out:"per-segment speaker label + gender map"},
+ ext:["None (local models)"],fb:["resemblyzer missing → stage skipped with a recoverable error event","<code>--no-diarize</code>, <code>--speakers N</code> to override"]},
+{id:"tr",name:"Translate",type:"svc",file:"translator.py",tool:"Google Translate web endpoints",io:"source text → target-language text",
+ fn:["GoogleTranslator — 25-segment batches, per-segment fallback","TranslationError / RateLimitError — typed failures","translate_cached() in pipeline.py — cache by input hash"],
+ fmt:{in:"list of segment texts, source/target codes",out:"<code>trans_&lt;model&gt;_&lt;lang&gt;_&lt;hash&gt;_&lt;tgt&gt;.json</code>"},
+ ext:["Google Translate (unofficial, free) — no key"],fb:["Unofficial RPC first, HTML-scrape fallback","Bounded retry/backoff (<code>YAD_TRANSLATE_RETRIES</code>, <code>YAD_TRANSLATE_RETRY_DELAY</code>)","Brittle by nature: Google can change or rate-limit these endpoints"]},
+{id:"tts",name:"Synthesize",type:"svc",file:"speech_synthesis.py · tts_backends.py",tool:"edge-tts (default)",io:"translated text → per-segment WAV clips",
+ fn:["speak_edge() — edge-tts → MP3 → FFmpeg → PCM WAV, retries","pick_voice() — voice by language + gender","tts_cache_key() — SHA-256 per-segment cache","speak_qwen() / auto_clone_voice() — optional local cloning","tts_backends.py — optional ElevenLabs / OpenAI backends"],
+ fmt:{in:"text, voice name",out:"<code>.cache/…/tts/&lt;sha256&gt;.wav</code> mono PCM"},
+ ext:["Microsoft Edge neural TTS (via edge-tts) — no key","ElevenLabs (optional) — key","OpenAI TTS (optional) — key","Qwen3-TTS — local model"],
+ env:["ELEVENLABS_API_KEY (optional backend)","OPENAI_API_KEY (optional backend)"],
+ fb:["Per-segment failure isolation: one bad line does not stop the run","Retries on timeout / “no audio”; later retries strip symbols from the text"]},
+{id:"crit",name:"Isochrony critic",type:"key",file:"critic.py · llm_client.py",tool:"LLM (Gemini / xAI / Groq / Ollama)",io:"too-long/short lines → paraphrase that fits the time slot",
+ fn:["run_isochrony_critic() — closed loop: measure, rewrite, re-synthesize","find_timing_outliers() · compute_slot_budgets()","LLMClient — unified multi-backend client"],
+ fmt:{in:"segments + TTS durations + slot budgets",out:"rewritten lines, <code>CriticStats</code>"},
+ ext:["Gemini API — key","xAI Grok API — key","Groq API — key","Ollama — local server, no key (<code>YAD_OLLAMA_URL</code>)"],
+ env:["GEMINI_API_KEY","XAI_API_KEY","GROQ_API_KEY","YAD_LLM_BACKEND (auto|gemini|xai|groq|ollama|none)"],
+ fb:["No key / <code>--llm-backend none</code> → stage skipped, clips are time-stretched instead","Provider HTTP errors (e.g. 503) are logged and the run continues","Optional stage: improves timing, pipeline works without it"]},
+{id:"asm",name:"Assemble",type:"local",file:"audio_processing.py · timing_fit.py",tool:"FFmpeg + NumPy",io:"clips → one aligned, loudness-matched dub track",
+ fn:["align_segments() — place each clip at its slot, atempo fit, crossfade","finalize_audio() — two-pass loudnorm","duck_ambient() — sidechain-duck background under speech","overlay_dub() — used with <code>--no-tempo</code>"],
+ fmt:{in:"WAV clips + start/end times",out:"<code>dub_final.wav</code>"},
+ ext:["FFmpeg (local binary)"],fb:["Speed-up capped and slow-down floored to avoid artifacts","Overlapping clips are logged and mixed additively","Zero-length slot guarded by a budget floor"]},
+{id:"sub",name:"Subtitles",type:"local",file:"audio_processing.py",tool:"pure Python",io:"translated segments → .srt",
+ fn:["write_srt() — SRT in the subtitle language"],fmt:{in:"translated segments",out:"<code>temp/&lt;id&gt;/subtitles.srt</code>"},
+ ext:["None"],fb:["Skipped in <code>-m dub</code> mode"]},
+{id:"out",name:"Render",type:"local",file:"pipeline.py · lip_sync.py",tool:"FFmpeg (+ Wav2Lip optional)",io:"video + dub track → final MP4",
+ fn:["FFmpeg mux in pipeline.run() — video stream-copied when no subs are burned in","try_lip_sync() — optional Wav2Lip in isolated <code>.venv-lipsync</code>"],
+ fmt:{in:"original video, dub_final.wav, optional SRT",out:"<code>output/Output_&lt;mode&gt;_L-&lt;lang&gt;_&lt;id&gt;.mp4</code>"},
+ ext:["FFmpeg (local)","Wav2Lip worker (optional, local GPU)"],fb:["FFmpeg errors surface with stderr","<code>--output-dir</code> outside the output root is a hard error","Lip-sync absent → plain dub is rendered"]}
+];
+const grid=document.getElementById("grid"),side=document.getElementById("side");
+N.forEach((n,i)=>{const b=document.createElement("button");b.className="node "+n.type;b.id="n-"+n.id;
+  b.innerHTML=`<div class="top"><span class="idx">${String(i+1).padStart(2,"0")}</span><span class="tag">${T[n.type]}</span></div>
+  <div class="nm">${n.name}</div><div class="file">${n.file}</div><div class="tool">${n.tool}</div><div class="io">${n.io}</div>
+  ${(n.env||[]).slice(0,2).map(e=>`<span class="env">${e.split(" ")[0]}</span>`).join("")}`;
+  b.onclick=()=>open(n,b);grid.appendChild(b)});
+function open(n,b){document.querySelectorAll(".node").forEach(x=>x.classList.remove("sel"));b.classList.add("sel");
+  const L=a=>"<ul>"+a.map(x=>`<li>${x}</li>`).join("")+"</ul>";
+  side.innerHTML=`<div class="pane"><button class="close" id="cl">close</button><h2>${n.name}</h2><div class="file">${n.file}</div><div class="tool">${n.tool} · ${T[n.type]}</div>
+  <h3>Key functions / classes</h3>${L(n.fn)}<h3>Data in</h3><ul><li>${n.fmt.in}</li></ul><h3>Data out</h3><ul><li>${n.fmt.out}</li></ul>
+  <h3>External endpoints / local models</h3>${L(n.ext)}
+  ${n.env?`<h3>Environment variables (names only)</h3>${L(n.env.map(e=>`<code>${e}</code>`))}`:""}
+  <h3>Fallbacks &amp; failure points</h3>${L(n.fb)}
+  <div class="note">Keys live in the gitignored <code>.env</code>; this page shows variable names only.</div></div>`;
+  side.classList.add("open");document.getElementById("cl").onclick=()=>{side.classList.remove("open");b.classList.remove("sel");setTimeout(wire,200)};setTimeout(wire,200)}
+const wires=document.getElementById("wires"),canvas=document.getElementById("canvas");let zoom=1;
+function wire(){wires.querySelectorAll("path.w").forEach(p=>p.remove());
+  const cr=canvas.getBoundingClientRect(),R=id=>{const r=document.getElementById("n-"+id).getBoundingClientRect();return{l:(r.left-cr.left)/zoom,r:(r.right-cr.left)/zoom,t:(r.top-cr.top)/zoom,b:(r.bottom-cr.top)/zoom,cx:((r.left+r.right)/2-cr.left)/zoom}};
+  for(let i=0;i<N.length-1;i++){const a=R(N[i].id),c=R(N[i+1].id);let d;
+    if(Math.abs(a.t-c.t)<4)d=`M${a.r},${(a.t+a.b)/2} H${c.l-2}`;
+    else{const my=(a.b+c.t)/2;d=`M${a.cx},${a.b} V${my} H${c.cx} V${c.t-2}`}
+    const p=document.createElementNS("http://www.w3.org/2000/svg","path");p.setAttribute("d",d);p.setAttribute("class","w");p.setAttribute("marker-end","url(#ah)");wires.appendChild(p)}}
+function setZoom(z){zoom=Math.min(1.6,Math.max(.5,z));canvas.style.transform=`scale(${zoom})`;document.getElementById("zr").textContent=Math.round(zoom*100)+"%";wire()}
+document.getElementById("zi").onclick=()=>setZoom(zoom+.1);document.getElementById("zo").onclick=()=>setZoom(zoom-.1);document.getElementById("zr").onclick=()=>setZoom(1);
+addEventListener("resize",wire);setZoom(1);
+</script>
+</body>
+</html>

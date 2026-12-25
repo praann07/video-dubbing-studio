@@ -1,0 +1,72 @@
+# ── youtube-auto-dub: Docker Compose ───────────────────────────────────────
+# One-command setup:  docker compose up
+# With GPU:           docker compose --profile gpu up
+# Dashboard:          docker compose --profile dashboard up
+
+services:
+  # ── CLI mode ──────────────────────────────────────────────────────────
+  cli:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youtube-auto-dub
+    profiles: ["cli"]
+    command: ["--help"]
+    volumes:
+      - ./output:/app/output
+      - ./.cache:/app/.cache
+      - ./temp:/app/temp
+      - ./reports:/app/reports
+    environment:
+      - YAD_CACHE_DIR=/app/.cache
+      - YAD_OUTPUT_DIR=/app/output
+      - YAD_TEMP_DIR=/app/temp
+      - YAD_REPORTS_DIR=/app/reports
+
+  # ── GPU-accelerated CLI ───────────────────────────────────────────────
+  gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: gpu
+    image: youtube-auto-dub:gpu
+    profiles: ["gpu"]
+    command: ["--help"]
+    volumes:
+      - ./output:/app/output
+      - ./.cache:/app/.cache
+      - ./temp:/app/temp
+      - ./reports:/app/reports
+    environment:
+      - YAD_CACHE_DIR=/app/.cache
+      - YAD_OUTPUT_DIR=/app/output
+      - YAD_TEMP_DIR=/app/temp
+      - YAD_REPORTS_DIR=/app/reports
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ── Dashboard server ──────────────────────────────────────────────────
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youtube-auto-dub
+    profiles: ["dashboard"]
+    command: ["--dashboard"]
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./output:/app/output
+      - ./.cache:/app/.cache
+      - ./temp:/app/temp
+      - ./reports:/app/reports
+    environment:
+      - YAD_CACHE_DIR=/app/.cache
+      - YAD_OUTPUT_DIR=/app/output
+      - YAD_TEMP_DIR=/app/temp
+      - YAD_REPORTS_DIR=/app/reports

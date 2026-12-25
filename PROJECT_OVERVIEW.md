@@ -6,14 +6,15 @@
 > and the code disagree, the code is right and this file is a bug.
 
 - **Last updated:** 2026-12-18
-- **Latest commit:** `293f87c`..HEAD — `feat/mesmerizer-v3` branch: **Milestones 1, 2 & 3 complete** (M1 Agentic Core + Isochrony Critic, M2 Interactive Studio UI + MCP Server, M3 Isolated Lip-Sync Worker & Blackwell `cu128` setup)
-- **Tests:** 96 passing · **Lint:** ruff clean · **Frontend:** Vite production build verified
+- **Version:** 3.0.0
+- **Tests:** 97 passing · **Lint:** ruff clean · **Frontend:** Vite production build verified
 - **Verified end-to-end:** yes (19 s YouTube video, English + German dubs, warm reruns ~3 s)
 
-### Roadmap (v4 Agentic Dubbing Studio)
+### Milestones
 1. **Milestone 1 (Complete):** GPU VRAM guard (`sm_120` check + `gpu_stage`), pre-ASR Demucs stem split, sidechain-ducked ambient mixing, $F_0$ gender-aware diarization, multi-backend LLM client (Gemini / Groq / local Ollama), and closed-loop **Isochrony Critic** (replace destructive tail-chopping with duration-targeted paraphrasing).
 2. **Milestone 2 (Complete):** Interactive full-stack Studio dashboard (`POST /api/runs` job launcher, `GET /api/system`, live critic feed, inline segment editor + single-clip re-synth `PATCH /api/runs/{id}/segments/{idx}`, A/B compare) + zero-dependency stdio MCP server (`youtube-auto-dub-mcp`).
 3. **Milestone 3 (Complete):** Isolated `.venv-lipsync` worker (`scripts/lipsync_worker.py`) + one-command installer (`scripts/setup_lipsync.py --cu128 --upgrade-main-torch`) for Wav2Lip / RTX 50-series (`sm_120`).
+4. **v3.0.0 (Complete):** Docker Compose, pre-commit hooks, mypy type checking, ElevenLabs/OpenAI TTS backends, structured logging, progress bars, checkpoint/resume system, polished web UI, better CI/CD, `all` extras install.
 
 ---
 

@@ -2,7 +2,6 @@
 
 import re
 from pathlib import Path
-from typing import List
 
 from youtube_auto_dub.settings import CACHE_DIR, SUBTITLE_MAX_CHARS, SUBTITLE_MAX_DUR, TEMP_DIR
 
@@ -23,7 +22,7 @@ def _ts_to_sec(ts: str) -> float:
     return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
 
 
-def parse_srt(text: str) -> List[dict]:
+def parse_srt(text: str) -> list[dict]:
     entries = []
     for block in re.split(r"\n\n+", text.strip()):
         lines = block.strip().splitlines()
@@ -43,7 +42,7 @@ def parse_srt(text: str) -> List[dict]:
     return entries
 
 
-def read_srt(path: str) -> List[dict]:
+def read_srt(path: str) -> list[dict]:
     with open(_confine(path), encoding="utf-8") as f:
         return parse_srt(f.read())
 
@@ -51,7 +50,7 @@ def read_srt(path: str) -> List[dict]:
 # ── Smart segment splitting ────────────────────────────────────────────
 
 
-def _split_words(words: List[dict], max_chars: int, max_dur: float) -> List[dict]:
+def _split_words(words: list[dict], max_chars: int, max_dur: float) -> list[dict]:
     chunks = []
     buf, btext, bstart = [], "", None
     best_idx, best_gap = None, -1.0
@@ -108,7 +107,7 @@ def _split_words(words: List[dict], max_chars: int, max_dur: float) -> List[dict
     return chunks
 
 
-def _split_ratio(text: str, start: float, end: float, max_chars: int) -> List[dict]:
+def _split_ratio(text: str, start: float, end: float, max_chars: int) -> list[dict]:
     words = text.split()
     chunks = []
     buf = ""
@@ -134,7 +133,7 @@ def _split_ratio(text: str, start: float, end: float, max_chars: int) -> List[di
     return result
 
 
-def refine_segments(segments: List[dict]) -> List[dict]:
+def refine_segments(segments: list[dict]) -> list[dict]:
     """Split long segments into subtitle-friendly chunks."""
     out = []
     for seg in segments:

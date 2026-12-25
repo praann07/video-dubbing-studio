@@ -4,12 +4,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
 
 import edge_tts
 import soundfile as sf
@@ -41,7 +41,7 @@ log = logging.getLogger(__name__)
 
 def tts_cache_key(engine: str, voice: str, sample: str, text: str) -> str:
     """Deterministic per-request key; reruns and crash-resumes skip finished files."""
-    raw = f"{engine}|{voice}|{sample}|{text}".encode("utf-8")
+    raw = f"{engine}|{voice}|{sample}|{text}".encode()
     return hashlib.sha256(raw).hexdigest()[:32] + ".wav"
 
 
@@ -79,6 +79,12 @@ async def speak_edge(text: str, voice: str, dest: Path, retries: int = None, tim
     last = None
     for attempt in range(retries + 1):
         tmp = Path(str(dest) + ".mp3")
+        if attempt >= 1:
+            # Edge returns "no audio" for symbols/emoji/odd marks: keep letters, digits, basic punctuation
+            cleaned = re.sub(r"[^\w\s.,!?;:'\-]", " ", text, flags=re.UNICODE)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            if cleaned:
+                text = cleaned
         try:
             # edge-tts only serves MP3; transcode to a real WAV so a .wav file
             # is actually a WAV everywhere downstream
@@ -129,8 +135,8 @@ def _qwen_model(device: str):
 async def speak_qwen(
     text: str,
     dest: Path,
-    voice_sample: Optional[Path] = None,
-    ref_text: Optional[str] = None,
+    voice_sample: Path | None = None,
+    ref_text: str | None = None,
     language: str = "en",
     device: str = None,
     retries: int = None,
@@ -195,7 +201,7 @@ def resolve_persona(
     return str(wav), ref
 
 
-def auto_clone_voice(audio_path: Path, srt_entries: list[dict], dest_dir: Path) -> Optional[Path]:
+def auto_clone_voice(audio_path: Path, srt_entries: list[dict], dest_dir: Path) -> Path | None:
     """Extract best 20-60s speech segment from source for voice cloning."""
     if not srt_entries:
         return None

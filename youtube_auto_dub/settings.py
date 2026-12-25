@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # ── Environment-backed paths ──────────────────────────────────────────────
 
@@ -201,7 +201,7 @@ FFMPEG_MUX_VIDEO_CODEC = "copy"
 
 # ── Voice persona / theme data (was hardcoded in voice.py) ────────────────
 
-THEME_PROMPTS: Dict[str, str] = {
+THEME_PROMPTS: dict[str, str] = {
     "English": (
         "Welcome everyone, today we are going to explore something truly "
         "fascinating. Throughout history, philosophers and scientists have "
@@ -219,7 +219,7 @@ THEME_PROMPTS: Dict[str, str] = {
     ),
 }
 
-VOICE_PERSONAS: Dict[str, Tuple[str, str]] = {
+VOICE_PERSONAS: dict[str, tuple[str, str]] = {
     "narrator-m": (
         "male",
         "baritone, warm and steady, professional narrator with clear enunciation",
@@ -246,7 +246,7 @@ VOICE_PERSONAS: Dict[str, Tuple[str, str]] = {
     ),
 }
 
-LANG_ALIAS: Dict[str, str] = {
+LANG_ALIAS: dict[str, str] = {
     "en": "English",
     "vi": "Vietnamese",
     "ja": "Japanese",
@@ -269,11 +269,11 @@ class SubtitleSegment:
     start: float
     end: float
     source_text: str
-    translated_text_sub: Optional[str] = None
-    translated_text_dub: Optional[str] = None
-    tts_audio_path: Optional[Path] = None
+    translated_text_sub: str | None = None
+    translated_text_dub: str | None = None
+    tts_audio_path: Path | None = None
     index: int = 0
-    speaker: Optional[int] = None  # set by speakers.diarize(); None = no diarization
+    speaker: int | None = None  # set by speakers.diarize(); None = no diarization
 
     @property
     def duration(self) -> float:
@@ -284,8 +284,8 @@ class SubtitleSegment:
 class VideoMetadata:
     title: str = ""
     description: str = ""
-    tags: List[str] = field(default_factory=list)
-    upload_date: Optional[str] = None
+    tags: list[str] = field(default_factory=list)
+    upload_date: str | None = None
     duration: float = 0.0
     channel: str = ""
     view_count: int = 0
@@ -297,10 +297,10 @@ class ProjectContext:
     video_id: str
     video_path: Path
     audio_path: Path
-    segments: List[SubtitleSegment] = field(default_factory=list)
-    subtitle_path: Optional[Path] = None
-    dub_audio_path: Optional[Path] = None
-    metadata: Optional[VideoMetadata] = None
+    segments: list[SubtitleSegment] = field(default_factory=list)
+    subtitle_path: Path | None = None
+    dub_audio_path: Path | None = None
+    metadata: VideoMetadata | None = None
 
     @property
     def project_dir(self) -> Path:
@@ -316,6 +316,6 @@ class ProjectContext:
     def load_cache(self, key: str) -> Any:
         path = self.project_dir / f"{key}.json"
         if path.exists():
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 return json.load(f)
         return None

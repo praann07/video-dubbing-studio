@@ -6,7 +6,6 @@ import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -47,7 +46,7 @@ def _get_encoder():
 # ── Embedding extraction ────────────────────────────────────────────────
 
 
-def _embed_segment(audio_path: Path, start: float, end: float, sr: int = 16000) -> Optional[np.ndarray]:
+def _embed_segment(audio_path: Path, start: float, end: float, sr: int = 16000) -> np.ndarray | None:
     """Extract a d-vector embedding for the [start, end] slice of audio_path."""
     try:
         import soundfile as sf
@@ -77,7 +76,7 @@ def _cosine_sim(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / denom) if denom > 0 else 0.0
 
 
-def _cluster(embeddings: List[np.ndarray], threshold: float, max_speakers: int) -> List[int]:
+def _cluster(embeddings: list[np.ndarray], threshold: float, max_speakers: int) -> list[int]:
     """
     Greedy agglomerative clustering: assign each embedding to the closest
     existing centroid if similarity >= threshold, else open a new cluster.
@@ -86,9 +85,9 @@ def _cluster(embeddings: List[np.ndarray], threshold: float, max_speakers: int) 
     if not embeddings:
         return []
 
-    centroids: List[np.ndarray] = []
-    counts: List[int] = []
-    labels: List[int] = []
+    centroids: list[np.ndarray] = []
+    counts: list[int] = []
+    labels: list[int] = []
 
     for emb in embeddings:
         if not centroids:
@@ -149,7 +148,7 @@ def get_speaker_voice(speaker_id: int, lang: str, gender: str = "female") -> str
     return voices[speaker_id % len(voices)]
 
 
-def _estimate_pitch_hz(clip: np.ndarray, sr: int, fmin: float = 75.0, fmax: float = 320.0) -> Optional[float]:
+def _estimate_pitch_hz(clip: np.ndarray, sr: int, fmin: float = 75.0, fmax: float = 320.0) -> float | None:
     """Estimate median fundamental frequency (Hz) of voiced frames via normalized autocorrelation."""
     frame_len = max(int(0.04 * sr), 256)
     hop = max(frame_len // 2, 128)
@@ -183,9 +182,9 @@ def _estimate_pitch_hz(clip: np.ndarray, sr: int, fmin: float = 75.0, fmax: floa
 
 def estimate_speaker_gender(
     audio_path: Path,
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     f0_threshold: float = DIARIZE_GENDER_F0_THRESHOLD_HZ,
-) -> Dict[int, str]:
+) -> dict[int, str]:
     """Infer 'male' vs 'female' per speaker ID from median vocal F0."""
     try:
         import soundfile as sf
@@ -197,14 +196,14 @@ def estimate_speaker_gender(
     if data.ndim > 1:
         data = data.mean(axis=1)
 
-    by_spk: Dict[int, List[np.ndarray]] = {}
+    by_spk: dict[int, list[np.ndarray]] = {}
     for seg in segments:
         sid = 0 if seg.speaker is None else seg.speaker
         s, e = max(int(seg.start * file_sr), 0), min(int(seg.end * file_sr), len(data))
         if e - s >= int(0.3 * file_sr):
             by_spk.setdefault(sid, []).append(data[s:e])
 
-    genders: Dict[int, str] = {}
+    genders: dict[int, str] = {}
     for sid, clips in by_spk.items():
         # Sample up to ~8s per speaker to keep pitch estimation sub-10ms
         joined = np.concatenate(clips)[: file_sr * 8]
@@ -218,12 +217,12 @@ def estimate_speaker_gender(
 
 
 def diarize(
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     audio_path: Path,
-    n_speakers: Optional[int] = None,
+    n_speakers: int | None = None,
     threshold: float = None,
     max_speakers: int = None,
-) -> List[SubtitleSegment]:
+) -> list[SubtitleSegment]:
     """
     Assign seg.speaker (int) to every segment in-place.
     Returns the same list for chaining.
@@ -239,7 +238,7 @@ def diarize(
     log.info("Diarizing %d segments (max_speakers=%d)", len(segments), max_speakers)
 
     try:
-        embeddings: List[Optional[np.ndarray]] = [
+        embeddings: list[np.ndarray | None] = [
             _embed_segment(audio_path, seg.start, seg.end) for seg in segments
         ]
     except ImportError as exc:
@@ -278,14 +277,14 @@ def diarize(
 
 
 def speaker_voices(
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     lang: str,
     gender: str = "female",
-    speaker_genders: Optional[Dict[int, str]] = None,
+    speaker_genders: dict[int, str] | None = None,
 ) -> dict[int, str]:
     """Return {speaker_id: voice_name} for all unique speakers in segments."""
     ids = sorted({seg.speaker for seg in segments if seg.speaker is not None})
-    used_counts: Dict[str, int] = {}
+    used_counts: dict[str, int] = {}
     out: dict[int, str] = {}
     for sid in ids:
         g = (speaker_genders or {}).get(sid, gender)
@@ -297,17 +296,17 @@ def speaker_voices(
 
 
 def pick_speaker_windows(
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     min_dur: float = SPEAKER_REF_MIN_DURATION,
     max_dur: float = SPEAKER_REF_MAX_DURATION,
-) -> Dict[int, Tuple[float, float]]:
+) -> dict[int, tuple[float, float]]:
     """Longest usable [start, end] window per speaker, capped at max_dur."""
-    by_spk: Dict[int, List[SubtitleSegment]] = {}
+    by_spk: dict[int, list[SubtitleSegment]] = {}
     for seg in segments:
         sid = 0 if seg.speaker is None else seg.speaker
         by_spk.setdefault(sid, []).append(seg)
 
-    windows: Dict[int, Tuple[float, float]] = {}
+    windows: dict[int, tuple[float, float]] = {}
     for sid, segs in by_spk.items():
         best = max(segs, key=lambda s: s.duration)
         if best.duration < min_dur:
@@ -318,15 +317,15 @@ def pick_speaker_windows(
 
 
 def extract_speaker_refs(
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     audio_path: Path,
     dest_dir: Path,
     min_dur: float = SPEAKER_REF_MIN_DURATION,
     max_dur: float = SPEAKER_REF_MAX_DURATION,
-) -> Dict[int, Path]:
+) -> dict[int, Path]:
     """Cut a short reference WAV per speaker from the source audio (for cloning)."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    refs: Dict[int, Path] = {}
+    refs: dict[int, Path] = {}
     for sid, (start, end) in pick_speaker_windows(segments, min_dur, max_dur).items():
         dest = dest_dir / f"spk_{sid}.wav"
         if dest.exists() and dest.stat().st_size >= VOICE_MIN_FILE_SIZE:

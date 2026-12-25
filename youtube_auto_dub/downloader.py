@@ -4,7 +4,6 @@ import re
 import shutil
 import subprocess
 import time
-from typing import Optional
 
 import yt_dlp
 
@@ -39,7 +38,7 @@ def _extract_metadata(info: dict) -> VideoMetadata:
     )
 
 
-def download_project(url: str, browser: Optional[str] = None) -> ProjectContext:
+def download_project(url: str, browser: str | None = None) -> ProjectContext:
     opts = {
         "format": YT_FORMAT,
         "outtmpl": str(CACHE_DIR / "%(id)s" / "%(id)s.%(ext)s"),

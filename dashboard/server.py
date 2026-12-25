@@ -46,7 +46,7 @@ from youtube_auto_dub.settings import (
 from youtube_auto_dub.speech_synthesis import pick_voice, speak_edge, speak_qwen, tts_cache_key
 from youtube_auto_dub.vram import is_cuda_usable
 
-app = FastAPI(title="YouTube Auto Dub Studio", version="2.0.0")
+app = FastAPI(title="YouTube Auto Dub Studio", version="3.0.0")
 
 app.add_middleware(
     CORSMiddleware,

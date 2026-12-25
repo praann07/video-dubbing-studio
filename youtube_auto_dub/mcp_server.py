@@ -4,7 +4,7 @@ import asyncio
 import json
 import sys
 from types import SimpleNamespace
-from typing import Any, Dict, Optional
+from typing import Any
 
 from youtube_auto_dub import __version__
 from youtube_auto_dub.downloader import _safe_video_id
@@ -78,20 +78,20 @@ _TOOLS = [
 ]
 
 
-def _ok(req_id: Any, result: Any) -> Dict[str, Any]:
+def _ok(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def _err(req_id: Any, code: int, message: str) -> Dict[str, Any]:
+def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def _text_result(payload: Any) -> Dict[str, Any]:
+def _text_result(payload: Any) -> dict[str, Any]:
     text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, indent=2)
     return {"content": [{"type": "text", "text": text}]}
 
 
-async def _call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+async def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "check_environment":
         gpu_ok, gpu_detail = is_cuda_usable()
         async with LLMClient("auto") as client:
@@ -169,7 +169,7 @@ async def _call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     raise KeyError(name)
 
 
-async def handle_request(msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+async def handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
     """Process one JSON-RPC 2.0 MCP message; returns None for notifications."""
     req_id = msg.get("id")
     method = msg.get("method", "")

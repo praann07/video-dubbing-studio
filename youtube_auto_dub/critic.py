@@ -2,9 +2,9 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Awaitable, Callable, List, Optional
 
 import soundfile as sf
 
@@ -45,10 +45,10 @@ class CriticStats:
         return asdict(self)
 
 
-def compute_slot_budgets(segments: List[SubtitleSegment], source_duration: float, gap_ms: int = TEMPO_GAP_MS) -> List[float]:
+def compute_slot_budgets(segments: list[SubtitleSegment], source_duration: float, gap_ms: int = TEMPO_GAP_MS) -> list[float]:
     """Available time window per segment (matching audio_processing.align_segments)."""
     n = len(segments)
-    budgets: List[float] = []
+    budgets: list[float] = []
     for i, seg in enumerate(segments):
         is_last = i + 1 >= n
         if not is_last:
@@ -59,7 +59,7 @@ def compute_slot_budgets(segments: List[SubtitleSegment], source_duration: float
     return budgets
 
 
-def _wav_duration(path: Optional[Path]) -> float:
+def _wav_duration(path: Path | None) -> float:
     if not path or not path.exists():
         return 0.0
     try:
@@ -69,14 +69,14 @@ def _wav_duration(path: Optional[Path]) -> float:
 
 
 def find_timing_outliers(
-    segments: List[SubtitleSegment],
-    wav_durations: List[float],
-    slot_budgets: List[float],
+    segments: list[SubtitleSegment],
+    wav_durations: list[float],
+    slot_budgets: list[float],
     min_ratio: float = CRITIC_MIN_RATIO,
     max_ratio: float = CRITIC_MAX_RATIO,
-) -> List[TimingOutlier]:
+) -> list[TimingOutlier]:
     """Identify synthesized segments whose actual spoken ratio falls outside [min_ratio, max_ratio]."""
-    outliers: List[TimingOutlier] = []
+    outliers: list[TimingOutlier] = []
     for idx, (seg, actual_s, target_s) in enumerate(zip(segments, wav_durations, slot_budgets)):
         if actual_s <= 0 or target_s <= 0 or not (seg.translated_text_dub or "").strip():
             continue
@@ -88,18 +88,18 @@ def find_timing_outliers(
     return outliers
 
 
-def _mean_abs_ratio_err(wav_durations: List[float], slot_budgets: List[float]) -> float:
+def _mean_abs_ratio_err(wav_durations: list[float], slot_budgets: list[float]) -> float:
     errs = [abs((d / b) - 1.0) for d, b in zip(wav_durations, slot_budgets) if d > 0 and b > 0]
     return round(sum(errs) / len(errs), 4) if errs else 0.0
 
 
 async def run_isochrony_critic(
-    segments: List[SubtitleSegment],
+    segments: list[SubtitleSegment],
     source_duration: float,
     llm_client,
     brief: dict,
     target_lang: str,
-    synth_fn: Callable[[int, SubtitleSegment], Awaitable[Optional[Path]]],
+    synth_fn: Callable[[int, SubtitleSegment], Awaitable[Path | None]],
     max_passes: int = CRITIC_MAX_PASSES,
     min_ratio: float = CRITIC_MIN_RATIO,
     max_ratio: float = CRITIC_MAX_RATIO,

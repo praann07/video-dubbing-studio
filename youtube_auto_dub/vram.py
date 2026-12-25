@@ -2,15 +2,15 @@
 
 import gc
 import logging
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator, Tuple
 
 import torch
 
 log = logging.getLogger(__name__)
 
 
-def is_cuda_usable() -> Tuple[bool, str]:
+def is_cuda_usable() -> tuple[bool, str]:
     """Verify CUDA is available AND the installed PyTorch supports this GPU's compute arch.
 
     Catches Blackwell (e.g. RTX 5060 sm_120) running on older cu121/cu124 wheels

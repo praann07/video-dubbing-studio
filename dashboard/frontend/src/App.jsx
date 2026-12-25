@@ -9,25 +9,34 @@ export const API = typeof window !== 'undefined' && window.location.port === '51
 const TABS = ['Live Run', 'Compare & Edit', 'Library', 'Report']
 
 const styles = {
-  app: { minHeight: '100vh', background: '#0b1120', color: '#e2e8f0', fontFamily: 'system-ui, -apple-system, sans-serif' },
+  app: {
+    minHeight: '100vh',
+    background: 'linear-gradient(135deg, #0b1120 0%, #0f172a 50%, #0b1120 100%)',
+    color: '#e2e8f0',
+    fontFamily: 'system-ui, -apple-system, sans-serif',
+  },
   nav: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
     padding: '0 24px', borderBottom: '1px solid #1e293b',
-    background: '#0f172a', position: 'sticky', top: 0, zIndex: 100,
+    background: 'rgba(15, 23, 42, 0.95)', backdropFilter: 'blur(12px)',
+    position: 'sticky', top: 0, zIndex: 100,
   },
   navLeft: { display: 'flex', alignItems: 'center', gap: 8 },
-  logo: { color: '#38bdf8', fontWeight: 700, fontSize: 16, marginRight: 16, padding: '16px 0' },
+  logo: {
+    color: '#38bdf8', fontWeight: 800, fontSize: 17, marginRight: 20, padding: '16px 0',
+    letterSpacing: '-0.3px',
+  },
   tab: {
-    padding: '16px 12px', cursor: 'pointer', fontSize: 14, fontWeight: 500,
-    borderBottom: '2px solid transparent', color: '#94a3b8', transition: 'all 0.15s',
-    background: 'none', border: 'none',
+    padding: '16px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500,
+    borderBottom: '2px solid transparent', color: '#94a3b8', transition: 'all 0.2s',
+    background: 'none', border: 'none', fontFamily: 'inherit',
   },
   tabActive: { color: '#38bdf8', borderBottom: '2px solid #38bdf8' },
   badges: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0' },
   badge: (ok) => ({
-    fontSize: 11, padding: '4px 8px', borderRadius: 999, fontWeight: 600,
-    background: ok ? 'rgba(34, 197, 94, 0.12)' : 'rgba(148, 163, 184, 0.12)',
-    color: ok ? '#4ade80' : '#94a3b8', border: `1px solid ${ok ? 'rgba(74, 222, 128, 0.3)' : '#334155'}`,
+    fontSize: 11, padding: '4px 10px', borderRadius: 999, fontWeight: 600,
+    background: ok ? 'rgba(34, 197, 94, 0.1)' : 'rgba(148, 163, 184, 0.08)',
+    color: ok ? '#4ade80' : '#94a3b8', border: `1px solid ${ok ? 'rgba(74, 222, 128, 0.25)' : '#334155'}`,
   }),
   content: { padding: 24, maxWidth: 1200, margin: '0 auto' },
 }

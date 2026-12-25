@@ -14,3 +14,12 @@ vendor/
 .env
 .env.*
 !.env.example
+*.log
+*.egg-info/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+reports/
+
+logs/
+submission/

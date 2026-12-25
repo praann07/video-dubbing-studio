@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional, Tuple
 
 from youtube_auto_dub.console_ui import console
 
@@ -19,7 +18,7 @@ _LIP_SYNC_COMMANDS = (
 )
 
 
-def _isolated_worker_paths() -> Tuple[Path, Path, Path]:
+def _isolated_worker_paths() -> tuple[Path, Path, Path]:
     """Return (worker_python, worker_script, wav2lip_checkpoint) for isolated .venv-lipsync."""
     venv_dir = _ROOT / ".venv-lipsync"
     py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -50,7 +49,7 @@ def lip_sync_status() -> dict:
     }
 
 
-def try_lip_sync(video_path: Path, audio_path: Path, output_path: Path) -> Optional[Path]:
+def try_lip_sync(video_path: Path, audio_path: Path, output_path: Path) -> Path | None:
     """Run an installed lip-sync CLI or isolated worker. Returns output path, or None."""
     for binary, argv in _LIP_SYNC_COMMANDS:
         exe = shutil.which(binary)

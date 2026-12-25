@@ -279,7 +279,17 @@ async def run(args) -> None:
             events.emit("download", "start")
             project = download_project(args.url, args.browser)
             run_ts = int(time.time())
-            events.init(project.video_id, run_ts)
+            dl_start = time.time() - (time.perf_counter() - t0)
+            events.init(project.video_id, run_ts, started=dl_start, url=args.url, dub_lang=dub_lang, sub_lang=sub_lang, mode=args.mode)
+            events.emit("download", "start", ts=dl_start)
+            events.set_meta(
+                video_duration=(
+                    float(project.metadata.duration)
+                    if project.metadata and project.metadata.duration
+                    else probe_duration(project.video_path)
+                ),
+                title=getattr(project.metadata, "title", None),
+            )
             dt = time.perf_counter() - t0
             stages.append(("Download", dt))
             events.emit("download", "done", detail=f"{dt:.1f}s", video_id=project.video_id)

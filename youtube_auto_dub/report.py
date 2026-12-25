@@ -3,7 +3,6 @@
 import json
 import time
 from pathlib import Path
-from typing import Optional
 
 from youtube_auto_dub.settings import REPORTS_DIR
 
@@ -15,13 +14,13 @@ def write(
     mode: str,
     sub_lang: str,
     dub_lang: str,
-    source_lang: Optional[str],
+    source_lang: str | None,
     stages: list[tuple[str, float]],
     n_segments: int,
     n_speakers: int,
     output_path: Path,
     run_id: str,
-    critic_stats: Optional[dict] = None,
+    critic_stats: dict | None = None,
 ) -> Path:
     """Write reports/<video_id>.json and .md. Returns the JSON path."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auto-Dub — Run Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#0b0d10;--panel:#11141a;--rule:#232832;--txt:#d7dce5;--dim:#7c8594;
+  --done:#6fbf8e;--run:#e0a84a;--err:#e5645c;--idle:#3a414d;
+  --mono:ui-monospace,"Cascadia Mono","Cascadia Code",Consolas,Menlo,monospace;
+  --sans:"Segoe UI",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;color:var(--txt);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding:32px 28px 56px}
+a:focus-visible,input:focus-visible{outline:2px solid var(--run);outline-offset:2px}
+
+/* header: plain key/value strip */
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:20px;border-bottom:1px solid var(--rule);padding-bottom:14px}
+.top h1{margin:0;font:600 15px var(--mono);letter-spacing:.02em}
+.top h1 span{color:var(--dim);font-weight:400}
+.state{font:600 12px var(--mono);letter-spacing:.08em;padding:3px 9px;border:1px solid currentColor}
+.state.live{color:var(--run)}.state.done{color:var(--done)}.state.err{color:var(--err)}.state.idle{color:var(--dim)}
+.src{color:var(--dim);font:12px var(--mono);margin:10px 0 22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.kv{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--rule);background:var(--panel)}
+.kv div{padding:12px 16px;border-right:1px solid var(--rule)}.kv div:last-child{border:0}
+.kv dt{font:11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.09em}
+.kv dd{margin:4px 0 0;font:500 20px var(--mono);font-variant-numeric:tabular-nums}
+@media(max-width:820px){.kv{grid-template-columns:repeat(2,1fr)}.kv div{border-bottom:1px solid var(--rule)}}
+
+h2{font:600 11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.12em;margin:32px 0 10px}
+
+/* stage ledger + waterfall in one table */
+.ledger{width:100%;border-collapse:collapse;border:1px solid var(--rule);background:var(--panel)}
+.ledger th{font:11px var(--mono);color:var(--dim);text-align:left;font-weight:400;padding:8px 12px;border-bottom:1px solid var(--rule);text-transform:uppercase;letter-spacing:.08em}
+.ledger td{padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:middle}
+.ledger tr:last-child td{border-bottom:0}
+.n{font:12px var(--mono);color:var(--dim);width:34px}
+.nm{font:500 13px var(--mono);width:120px}
+.mk{display:inline-block;width:8px;height:8px;margin-right:9px;background:var(--idle)}
+tr.done .mk{background:var(--done)}tr.running .mk{background:var(--run);animation:blink 1.2s steps(2,start) infinite}tr.error .mk{background:var(--err)}
+tr.pending .nm,tr.pending .t{color:var(--dim)}
+.t{font:13px var(--mono);font-variant-numeric:tabular-nums;width:108px;text-align:right}
+.x{font:12px var(--mono);color:var(--dim);width:84px;text-align:right;font-variant-numeric:tabular-nums}
+.dt{font:12px var(--mono);color:var(--dim);max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lane{position:relative;height:16px;min-width:240px;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),var(--rule) calc(10% - 1px) 10%)}
+.lane i{position:absolute;top:3px;height:10px;background:var(--done);min-width:2px}
+tr.running .lane i{background:var(--run)}tr.error .lane i{background:var(--err)}
+@keyframes blink{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){tr.running .mk{animation:none}}
+.axis{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--dim);margin-top:6px;padding:0 2px}
+
+pre{margin:0;padding:14px 16px;background:var(--panel);border:1px solid var(--rule);font:12px/1.65 var(--mono);color:#b4bcc9;max-height:300px;overflow:auto;white-space:pre-wrap}
+.foot{margin-top:18px;font:12px var(--mono);color:var(--dim)}
+.foot input{font:12px var(--mono);color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>auto-dub <span>/ run tracker</span></h1>
+    <span class="state idle" id="state">IDLE</span>
+  </div>
+  <div class="src" id="src">waiting for a run — start the pipeline and this page fills in</div>
+
+  <dl class="kv">
+    <div><dt>Video length</dt><dd id="vlen">–</dd></div>
+    <div><dt>Elapsed</dt><dd id="elapsed">–</dd></div>
+    <div><dt>Speed</dt><dd id="speed">–</dd></div>
+    <div><dt>Target</dt><dd id="lang">–</dd></div>
+    <div><dt>Now</dt><dd id="now">–</dd></div>
+  </dl>
+
+  <h2>Pipeline</h2>
+  <table class="ledger" aria-label="Pipeline stages">
+    <thead><tr><th>#</th><th>Stage</th><th style="text-align:right">Time</th><th style="text-align:right">× video</th><th>Detail</th><th>Run timeline (when each stage ran)</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="axis" id="axis"></div>
+
+  <h2>Event log</h2>
+  <pre id="log">–</pre>
+  <div class="foot">Open a saved run: <input type="file" id="file" accept=".json" aria-label="Open saved run.json"></div>
+</div>
+<script>
+const LANG={ta:"Tamil",te:"Telugu",hi:"Hindi",en:"English",es:"Spanish",fr:"French",de:"German",ja:"Japanese",ko:"Korean",ar:"Arabic",zh:"Chinese",bn:"Bengali",ml:"Malayalam",kn:"Kannada",mr:"Marathi",gu:"Gujarati",pa:"Punjabi",ur:"Urdu"};
+const $=id=>document.getElementById(id);let fixed=null;
+const fmt=s=>{if(s==null||isNaN(s))return"–";s=Math.max(0,s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}h ${String(m).padStart(2,"0")}m ${String(Math.floor(x)).padStart(2,"0")}s`:m?`${m}m ${String(Math.floor(x)).padStart(2,"0")}s`:`${x.toFixed(1)}s`};
+function render(r){
+  const now=r.finished||Date.now()/1000,total=now-r.started,vd=r.meta.video_duration;
+  const list=r.order.map(n=>({n,...r.stages[n]})),active=list.find(s=>s.status==="running");
+  const err=list.some(s=>s.status==="error");
+  const st=$("state");st.className="state "+(err?"err":r.finished?"done":"live");st.textContent=err?"ERROR":r.finished?"COMPLETE":"RUNNING";
+  $("src").textContent=[r.meta.title,r.meta.url||r.video_id].filter(Boolean).join("  ·  ");
+  $("vlen").textContent=fmt(vd);$("elapsed").textContent=fmt(total);
+  $("speed").textContent=vd?(total/vd).toFixed(2)+"×":"–";
+  $("lang").textContent=LANG[r.meta.dub_lang]||r.meta.dub_lang||"–";
+  $("now").textContent=r.finished?"finished":active?active.n:"starting";
+  const span=Math.max(total,1);
+  $("rows").innerHTML=list.map((s,i)=>{
+    const el=s.start?((s.end||now)-s.start):null;
+    const left=s.start?((s.start-r.started)/span*100):0,w=el?Math.max(el/span*100,.4):0;
+    const pct=s.status==="running"&&s.progress?` ${Math.round(s.progress)}%`:"";
+    return `<tr class="${s.status}"><td class="n">${String(i+1).padStart(2,"0")}</td><td class="nm"><span class="mk"></span>${s.n}</td>
+      <td class="t">${el!=null?fmt(el):"—"}${pct}</td><td class="x">${vd&&el?(el/vd).toFixed(2)+"×":"—"}</td>
+      <td class="dt" title="${(s.detail||"").replace(/"/g,"'")}">${s.detail||""}</td>
+      <td><div class="lane">${el?`<i style="left:${left}%;width:${w}%"></i>`:""}</div></td></tr>`}).join("");
+  $("axis").innerHTML=`<span>0</span><span>${fmt(span/2)}</span><span>${fmt(span)}</span>`;
+  $("log").textContent=r.timeline.map(e=>`+${e.t.toFixed(1).padStart(8)}s  ${e.stage.padEnd(11)} ${e.type.padEnd(6)} ${e.detail}`).join("\n")||"–";
+  $("log").scrollTop=1e9;
+}
+async function poll(){
+  try{
+    if(fixed)return;
+    const q=new URLSearchParams(location.search).get("run");
+    const r=await fetch(`../logs/${q?q+"/run.json":"latest.json"}?_=${Date.now()}`);
+    if(r.ok)render(await r.json());
+  }catch(e){}
+}
+$("file").onchange=async e=>{fixed=JSON.parse(await e.target.files[0].text());render(fixed)};
+setInterval(poll,2000);poll();
+</script>
+</body>
+</html>

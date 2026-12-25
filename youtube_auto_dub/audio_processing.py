@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
 
 import numpy as np
 import soundfile as sf
@@ -95,18 +94,18 @@ def probe_duration(path: Path) -> float:
 # ── Audio chunking ──────────────────────────────────────────────────────
 
 
-def group_segments(raw: List[dict]) -> List[SubtitleSegment]:
+def group_segments(raw: list[dict]) -> list[SubtitleSegment]:
     if not raw:
         return []
 
-    def emit(buf: List[dict]) -> SubtitleSegment:
+    def emit(buf: list[dict]) -> SubtitleSegment:
         return SubtitleSegment(
             start=buf[0]["start"],
             end=buf[-1]["end"],
             source_text=" ".join(s["text"] for s in buf).strip(),
         )
 
-    def fits(buf: List[dict], cur: dict) -> bool:
+    def fits(buf: list[dict], cur: dict) -> bool:
         gap = cur["start"] - buf[-1]["end"]
         dur = cur["end"] - buf[0]["start"]
         text_len = len(" ".join(s["text"] for s in buf)) + 1 + len(cur["text"])
@@ -136,7 +135,7 @@ def _stamp(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def write_srt(segments: List[SubtitleSegment], path: Path, show_speaker: bool = False):
+def write_srt(segments: list[SubtitleSegment], path: Path, show_speaker: bool = False):
     path = _confine(path)
     with open(path, "w", encoding="utf-8") as f:
         for i, seg in enumerate(segments, 1):
@@ -149,7 +148,7 @@ def write_srt(segments: List[SubtitleSegment], path: Path, show_speaker: bool = 
 # ── Simple overlay mixing ───────────────────────────────────────────────
 
 
-def overlay_dub(source_audio: Path, segments: List[SubtitleSegment], output: Path):
+def overlay_dub(source_audio: Path, segments: list[SubtitleSegment], output: Path):
     """Paste translated speech at source timestamps, REPLACING the original track.
 
     No tempo alignment (--no-tempo path): clips keep their natural speed and
@@ -171,7 +170,7 @@ def overlay_dub(source_audio: Path, segments: List[SubtitleSegment], output: Pat
     sf.write(output, timeline.astype(np.float32), SR)
 
 
-def build_align_info(segments: List[SubtitleSegment]) -> List[dict]:
+def build_align_info(segments: list[SubtitleSegment]) -> list[dict]:
     """Tempo budget input: target_dur is the source slot, not the TTS length.
 
     Using the TTS length here would make budget >= actual always, so the
@@ -263,7 +262,7 @@ def _find_trim_point(
 
 
 def align_segments(
-    seg_info: List[dict],
+    seg_info: list[dict],
     source_duration: float,
     output: Path,
     max_speed: float = None,
@@ -294,6 +293,7 @@ def align_segments(
             (valid[i + 1]["start"] - s["start"] - gap_ms / 1000) if not is_last else (source_duration - s["start"]),
             s.get("target_dur", actual),
         )
+        budget = max(budget, 0.05)  # guard: overlapping/zero-length slots must not divide by zero
         ratio = actual / budget
 
         if ratio > TEMPO_OVERBUDGET_RATIO:
@@ -365,7 +365,7 @@ def _run_demucs_stems(
     vocals_out: Path,
     ambient_out: Path,
     device: str = "cpu",
-) -> tuple[Optional[Path], Optional[Path]]:
+) -> tuple[Path | None, Path | None]:
     """Facebook Demucs two-stem split returning (vocals_path, no_vocals_path)."""
     try:
         import demucs  # noqa: F401
@@ -406,14 +406,14 @@ def _run_demucs_stems(
     return (vocals_out if vocals_out.exists() else None), ambient_out
 
 
-def _run_demucs(audio_path: Path, out: Path, device: str = "cpu") -> Optional[Path]:
+def _run_demucs(audio_path: Path, out: Path, device: str = "cpu") -> Path | None:
     """Facebook Demucs accompaniment stem (backwards-compatible wrapper)."""
     vocals_cache = audio_path.with_name(f"{audio_path.stem}_vocals.wav")
     _, ambient = _run_demucs_stems(audio_path, vocals_cache, out, device=device)
     return ambient
 
 
-def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Optional[Path]:
+def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Path | None:
     try:
         import librosa
 
@@ -428,7 +428,7 @@ def _isolate_hpss(audio_path: Path, out: Path, sr: int) -> Optional[Path]:
         return None
 
 
-def isolate_stems(audio_path: Path, cache_dir: Path, device: str = "cpu") -> tuple[Path, Optional[Path]]:
+def isolate_stems(audio_path: Path, cache_dir: Path, device: str = "cpu") -> tuple[Path, Path | None]:
     """Split source audio into (speech_path, ambient_path) before ASR & diarization.
 
     Uses cached Demucs stems when present; falls back to HPSS ambient or raw audio.
@@ -457,7 +457,7 @@ def isolate_stems(audio_path: Path, cache_dir: Path, device: str = "cpu") -> tup
     return audio_path, None
 
 
-def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR, device: str = "cpu") -> Optional[Path]:
+def _isolate_ambient(audio_path: Path, out: Path, sr: int = SR, device: str = "cpu") -> Path | None:
     """Prefer Demucs accompaniment; fall back to librosa HPSS."""
     out.parent.mkdir(parents=True, exist_ok=True)
     cached = audio_path.with_name(f"{audio_path.stem}_no_vocals.wav")
@@ -516,7 +516,7 @@ def finalize_audio(
     match_loudness: bool = True,
     mix_ambient: bool = False,
     ambient_gain: float = AUDIO_DEFAULT_AMBIENT_GAIN,
-    ambient_path: Optional[Path] = None,
+    ambient_path: Path | None = None,
     device: str = "cpu",
 ) -> Path:
     """Apply loudness normalisation and optional speech-ducked background mixing."""
@@ -599,8 +599,8 @@ def finalize_audio(
 
 def render_video(
     video_path: Path,
-    subtitle_path: Optional[Path],
-    dub_audio_path: Optional[Path],
+    subtitle_path: Path | None,
+    dub_audio_path: Path | None,
     output_path: Path,
 ):
     output_path = _confine(output_path)

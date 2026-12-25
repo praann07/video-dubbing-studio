@@ -4,7 +4,6 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional
 
 import torch
 
@@ -29,7 +28,7 @@ _FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 _FFPROBE = shutil.which("ffprobe") or "ffprobe"
 
 
-def build_hint(meta: Optional[VideoMetadata]) -> Optional[str]:
+def build_hint(meta: VideoMetadata | None) -> str | None:
     if not meta or not meta.title:
         return None
     parts = [meta.title]
@@ -131,8 +130,8 @@ def transcribe(
     audio: Path,
     model_name: str = WHISPER_DEFAULT_MODEL,
     device: str = "cpu",
-    language: Optional[str] = None,
-    hint: Optional[str] = None,
+    language: str | None = None,
+    hint: str | None = None,
     use_vad: bool = True,
     beam: int = None,
     batch: int = None,

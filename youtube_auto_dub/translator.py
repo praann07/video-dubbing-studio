@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-from typing import List
 
 import httpx
 from bs4 import BeautifulSoup
@@ -150,10 +149,10 @@ class GoogleTranslator:
         console.error(f"All translation methods failed: {'; '.join(errors)}")
         raise TranslationError(f"Translation failed for target {target} ({'; '.join(errors)})")
 
-    async def translate_batch(self, texts: List[str], target: str, source: str = "auto") -> List[str]:
+    async def translate_batch(self, texts: list[str], target: str, source: str = "auto") -> list[str]:
         """Translate texts in small chunks (large GET queries get HTTP 400)."""
         delimiter = "\n\n|||\n\n"
-        out: List[str] = []
+        out: list[str] = []
 
         for i in range(0, len(texts), BATCH_CHUNK):
             chunk = texts[i : i + BATCH_CHUNK]

@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, List, Optional
+from typing import Any
 
 import httpx
 
@@ -55,7 +55,7 @@ class LLMClient:
         self.backend = (backend or "auto").lower()
         self.client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
         self.ollama_model = LLM_OLLAMA_MODEL
-        self._resolved_backend: Optional[str] = None
+        self._resolved_backend: str | None = None
 
     async def __aenter__(self):
         return self
@@ -66,7 +66,7 @@ class LLMClient:
     async def close(self):
         await self.client.aclose()
 
-    async def _probe_ollama(self) -> Optional[str]:
+    async def _probe_ollama(self) -> str | None:
         try:
             resp = await self.client.get(f"{LLM_OLLAMA_URL.rstrip('/')}/api/tags", timeout=1.5)
             if resp.status_code != 200:
@@ -80,7 +80,7 @@ class LLMClient:
         except Exception:
             return None
 
-    async def detect_backend(self) -> Optional[str]:
+    async def detect_backend(self) -> str | None:
         """Resolve which LLM backend is usable right now, or None."""
         if self._resolved_backend is not None:
             return self._resolved_backend or None
@@ -210,7 +210,7 @@ class LLMClient:
     async def build_translation_brief(
         self,
         metadata,
-        texts: List[str],
+        texts: list[str],
         source_lang: str,
         target_lang: str,
     ) -> dict:
@@ -256,7 +256,7 @@ class LLMClient:
         source_lang: str,
         target_lang: str,
         batch_size: int = 20,
-    ) -> List[str]:
+    ) -> list[str]:
         """Translate segments in batches with speaker context, glossary, and spoken-length targets."""
         cps = SPEECH_CHARS_PER_SEC.get((target_lang or "en").lower(), SPEECH_CHARS_PER_SEC["en"])
         system = (
@@ -266,7 +266,7 @@ class LLMClient:
             'Return valid JSON object only: {"translations": ["...", ...]} with the exact same count and order as input items.'
         )
 
-        out: List[str] = []
+        out: list[str] = []
         for i in range(0, len(segments), batch_size):
             batch = segments[i : i + batch_size]
             items = [
@@ -288,7 +288,7 @@ class LLMClient:
             out.extend(str(t).strip() for t in translations)
         return out
 
-    async def rewrite_for_timing(self, items: List[dict], brief: dict, target_lang: str) -> List[str]:
+    async def rewrite_for_timing(self, items: list[dict], brief: dict, target_lang: str) -> list[str]:
         """Paraphrase outlier dub lines so spoken TTS duration matches the video time slot."""
         if not items:
             return []
